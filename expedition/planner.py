@@ -2,6 +2,7 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 
+from .catalog import DEFAULTS
 from .rewards import Reward
 
 
@@ -33,13 +34,13 @@ class Marker:
 @dataclass(frozen=True)
 class Profit:
     """Editable starting estimates in Exalted Orbs. These are not measured drop rates."""
-    regular: float = .5
-    rare: float = 3
-    unread: float = 1
-    mystery: float = .5
-    monster: float = 0
-    carry: float = .1
-    cost: float = 0
+    regular: float = DEFAULTS["profit"]["regular"]
+    rare: float = DEFAULTS["profit"]["rare"]
+    unread: float = DEFAULTS["profit"]["unread"]
+    mystery: float = DEFAULTS["profit"]["mystery"]
+    monster: float = DEFAULTS["profit"]["monster"]
+    carry: float = DEFAULTS["profit"]["carry"]
+    cost: float = DEFAULTS["profit"]["cost"]
 
     def __post_init__(self):
         if any(type(x) not in (int, float) or not 0 <= x <= 1e9 for x in vars(self).values()):

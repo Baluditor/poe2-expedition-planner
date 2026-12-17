@@ -1,35 +1,35 @@
-# Build the Windows installer
+# Publish Expedition Planner
 
-Only maintainers need these tools. Players run the installer in [Releases](https://github.com/Baluditor/poe2-expedition-planner/releases/latest).
+Players only need [the Windows installer](https://github.com/Baluditor/poe2-expedition-planner/releases/latest/download/Expedition-Planner-Setup.exe). Version 1.2 is the first version that can update itself.
 
-Use a Windows x64 machine with these build tools.
+## Ship a change
 
-- Python 3.12 x64 from python.org with Tcl/Tk
-- [NSIS](https://nsis.sourceforge.io/Download) 3.13 with Modern UI 2
-- [Tesseract for Windows](https://github.com/UB-Mannheim/tesseract/wiki) 5.5.0.20241111 x64 with English data and the doc folder
+[Publish Expedition Planner](../.github/workflows/publish.yml) runs after a push to main. It can also run from the Actions page on main. The job checks the code and data before publishing. The repository needs GitHub Actions and write access to contents for the workflow token. No personal token goes into the app.
 
-Run in PowerShell from the checkout. Use a fresh virtual environment to keep unrelated packages out of the bundle.
+- **Recipes, icon templates or starting estimates**. Edit `expedition/recipes.json`, `expedition/features.json` or `expedition/defaults.json`. Leave `VERSION` unchanged. The job counts commits that touched these files to assign the catalog revision. To undo a data change, commit a revert on main. Keep the full Git history.
+- **Program changes**. Increase the three-part number in [VERSION](../VERSION) in the same commit as the change. Update [the release notes](release.md) as needed. The job builds on 64-bit Windows, tests the packaged app, and publishes a tagged GitHub release. When the preceding release includes a full package, Velopack also builds a delta. Keep earlier releases available for users who skipped a version.
+- **Recovery**. Rerun a failed job from Actions. If the release already exists, the job verifies its full package and refreshes the data branch without creating another release. To correct a published program, ship a higher version. Never replace an existing package under the same version number.
+
+The `planner-updates` branch contains only `index.json` and `catalog-v1.json`. Both files change in one commit. A cache can serve different revisions briefly. A failed check leaves the previous data intact. Keep this schema available for existing clients if you add another format.
+
+## How updates work
+
+The installed planner checks the public GitHub feed in a separate process. It validates the data format and hashes, then replaces the cached copy atomically. It checks the release ID, version, file name, size and SHA-256 against the index. Reconstructed delta packages may have different ZIP compression, so it checks their file names, sizes and uncompressed SHA-256 hashes against the full release. It verifies the local package again on close. A download still in progress at shutdown can install on a later close.
+
+These checks rely on HTTPS and control of the GitHub repository. The files are unsigned. Anyone who can publish code on main can distribute software to users. Restrict write access and review changes to the workflow and build scripts.
+
+## Build locally
+
+Use Windows x64, Python 3.12 with Tcl/Tk, PowerShell 7, Git, 7-Zip and the .NET 10 SDK. From a full checkout, run the following in PowerShell.
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r packaging\requirements-build.txt
-.\.venv\Scripts\python.exe packaging\build.py --makensis "C:\Program Files (x86)\NSIS\makensis.exe" --ocr "C:\Program Files\Tesseract-OCR"
+$tools = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+.\packaging\prepare.ps1 -Destination $tools
+.\.venv\Scripts\python.exe packaging\build.py --vpk "$tools\tools\vpk.exe" --ocr "$tools\ocr"
 ```
 
-With a portable NSIS installation, set the NSISDIR environment variable to its extracted folder and pass its Bin\makensis.exe path.
+The build copies English Tesseract and its DLLs. It tests the packaged app with an empty profile and a restricted PATH, including OCR, a sample route, a PNG export and a video frame. If that check fails, see the latest Expedition-test-*.log file in the Windows temporary folder. Local builds go to **release**. Use a fresh output directory with `--output` for test packages.
 
-The build runs the tests, freezes the app and copies Tesseract, the DLLs it imports, and English language data. It runs the packaged app with a restricted PATH, an empty price cache and an invalid system OCR data path. The built-in check opens the window offscreen, reads a sample reward and counter, calculates a route, exports a PNG and reads a video frame. If the check fails, see the most recent Expedition-test-*.log file in the Windows temporary folder.
-
-The build creates the installer and its SHA-256 checksum in **release**. Distribute only the installer. To update the version, edit VERSION in build.py, the executable metadata in version.txt and the release filename in README.md.
-
-## Check a release
-
-Use a test account without a previous installation. Run setup with no arguments to confirm automatic launch, then close the app. Check both shortcuts and uninstall from Windows Settings. For unattended tests, setup and the uninstaller accept **/S**. Silent setup skips automatic launch.
-
-```powershell
-$exe = Join-Path $env:LOCALAPPDATA 'Programs\Expedition Planner\Expedition Planner.exe'
-$test = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
-if ($test.ExitCode -ne 0) { throw 'Installed self-test failed' }
-```
-
-The installer writes only to the current account. The uninstaller removes the files in the build manifest, the two shortcuts and the uninstall entry. Saved maps and the separate local price cache remain in place.
+To check the installed app on a clean Windows account, run the installer, close the planner and run the installed binary with `--self-test`. Use **Map menu → Check for updates** to check the live feed. The source checkout uses local JSON files and skips automatic updates.

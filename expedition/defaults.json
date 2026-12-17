@@ -1,0 +1,12 @@
+{
+  "league": "Conquerors of Wraeclast",
+  "profit": {
+    "regular": 0.5,
+    "rare": 3,
+    "unread": 1,
+    "mystery": 0.5,
+    "monster": 0,
+    "carry": 0.1,
+    "cost": 0
+  }
+}

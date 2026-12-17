@@ -4,12 +4,18 @@ Find the Expedition route with the highest estimated profit in Exalted Orbs (ex)
 
 ## Install on Windows
 
-1. Download **Expedition-Planner-Setup-1.1.0.exe** from [Releases](https://github.com/Baluditor/poe2-expedition-planner/releases/latest).
-2. Double-click the file. The planner opens when setup finishes.
+1. If you have version 1.1 or earlier, close it and uninstall **Expedition Planner** from **Windows Settings → Apps** first. This prevents a shortcut conflict. Your saved maps and profit settings stay on your PC.
+2. [Download Expedition-Planner-Setup.exe](https://github.com/Baluditor/poe2-expedition-planner/releases/latest/download/Expedition-Planner-Setup.exe) and double-click it.
 
-Use the desktop or Start menu shortcut next time. Setup includes Python, English OCR and video support. It installs for your account on 64-bit Windows 10 or 11. You can uninstall it from Windows Settings under **Apps**. Close the app before running setup again.
+Use the desktop or Start menu shortcut next time. Setup includes Python, English OCR and video support. It installs for your account on 64-bit Windows 10 or 11.
 
 This build is unsigned. Windows may show an unknown-publisher warning. Verify the file with the person who sent it if you are unsure where it came from.
+
+## Automatic updates
+
+Starting with version 1.2, the installed app checks GitHub in the background when you open it and every six hours while it stays open. Use **Map menu → Check for updates** to check sooner. If an update is ready, close the planner normally. You’ll get the new version the next time you open it.
+
+The planner also checks for new recipes, icon patterns, league defaults and loot estimates. These take effect on the next launch so values stay consistent during your run. Your saved settings take priority. If GitHub is unavailable, you can still plan with the last working data or the copy included with the installer.
 
 ## Plan your first route
 
@@ -54,7 +60,7 @@ The search compares possible placements within your charge budget. It keeps a li
 
 **Record new map** starts a fresh survey. With the game in front, tap **F7** per view and **F9** to calculate. Auto capture is off by default and intended for authorized testing. The app reads screen pixels and sends no game inputs.
 
-Screenshots and OCR stay on your computer. **Save map with screenshot** includes those pixels in the saved file. **Save map data only** omits them. Both save the route settings and marker values.
+Screenshots and OCR stay on your computer. Update checks fetch public files from GitHub without uploading maps, settings or results. **Save map with screenshot** includes those pixels in the saved file. **Save map data only** omits them. Both save the route settings and marker values.
 
 By default, **Max profit** checks [poe.ninja](https://poe.ninja/) when you calculate a route with reward offers. The request includes the league and item category. The planner reuses quotes for an hour. If a refresh fails, it can use saved quotes for up to 24 hours. Turn off automatic checks in **Profit & prices** to use cached quotes and estimates offline.
 

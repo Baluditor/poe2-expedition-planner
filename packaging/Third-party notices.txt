@@ -1,4 +1,4 @@
-Expedition Planner 1.1.0
+Expedition Planner
 
 This independent tool is unaffiliated with Grinding Gear Games. Path of Exile
 and its game content belong to Grinding Gear Games. The planner uses icon
@@ -7,9 +7,9 @@ Recipe reference: https://poe2db.tw/us/Runeshape_Combinations
 
 The Licenses folder contains third-party notices for Python, Tcl/Tk, Pillow,
 NumPy, MSS, PyInstaller and OpenCV, including its FFmpeg components.
-PyInstaller bundles the app. NSIS builds the installer.
+PyInstaller bundles the app. Velopack installs and updates it.
 https://pyinstaller.org/
-https://nsis.sourceforge.io/License
+https://github.com/velopack/velopack/blob/develop/LICENSE
 
 English OCR runs locally using Tesseract and the English trained model.
 https://github.com/tesseract-ocr/tesseract
@@ -24,3 +24,25 @@ https://github.com/UB-Mannheim/tesseract
 https://packages.msys2.org/
 https://www.mingw-w64.org/
 https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
+
+Velopack
+Copyright © 2021 Caelan Sayler
+Copyright © 2024 Velopack Ltd.
+
+Permission is hereby granted,  free of charge,  to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to  use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

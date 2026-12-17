@@ -9,6 +9,7 @@ from tkinter import filedialog, messagebox, ttk
 import numpy as np
 from PIL import Image, ImageGrab, ImageTk
 
+from . import updates
 from .planner import PROFIT, KINDS, MODES, Marker, Profit, Settings, count_bound, evaluate_placements, pick, plan
 from .preferences import Preferences
 from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, currency_text, description,
@@ -51,7 +52,9 @@ def check(parent, title, var, command=None):
 class Planner:
     def __init__(self, root):
         self.root = root
-        root.title("Expedition Planner  |  Path of Exile 2")
+        root.title(f"Expedition Planner {updates.VERSION}  |  Path of Exile 2")
+        self.updates = updates.Updates()
+        self.manual_check = False
         root.configure(bg=BG)
         root.geometry(f"{min(1470, root.winfo_screenwidth()-60)}x{min(938, root.winfo_screenheight()-95)}")
         root.minsize(1100, 695)
@@ -96,6 +99,8 @@ class Planner:
         self.choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
         self.refresh()
         self.root.after(70, self.poll)
+        if updates.ENABLED:
+            self.root.after(700, self.check_automatically)
 
     def make_controls(self):
         header = tk.Frame(self.root, bg=BG)
@@ -118,7 +123,7 @@ class Planner:
                               ("Export placements on screenshot…", lambda: self.export(True)),
                               ("Export route sheet…", self.export),
                               ("Clear charges", self.clear_charges), ("Profit and prices…", self.price_dialog),
-                              ("How to scout", self.help)]:
+                              ("How to scout", self.help), ("Check for updates", self.check_updates)]:
             self.menu.add_command(label=title, command=action)
         self.more = button(header, "Map menu  ▾", self.popup)
         self.more.pack(side="right")
@@ -876,7 +881,28 @@ class Planner:
         # A manual entry, saved count or first successful read applies to this map.
         self.read_count = False
 
+    def check_automatically(self):
+        self.updates.start()
+        self.root.after(60000, self.check_automatically)
+
+    def check_updates(self):
+        self.updates.start(manual=True)
+        self.manual_check = self.updates.worker is not None
+        if self.manual_check:
+            self.tell(self.updates.message())
+        else:
+            messagebox.showinfo("Expedition Planner", self.updates.message(), parent=self.root)
+
     def poll(self):
+        if self.updates.poll():
+            if self.manual_check:
+                self.manual_check = False
+                messagebox.showinfo(f"Expedition Planner {updates.VERSION}", self.updates.message(),
+                                    parent=self.root)
+                if not self.busy:
+                    self.tell(self.updates.message())
+            elif not self.busy and self.updates.has_update():
+                self.tell(self.updates.message(), AQUA)
         if self.busy == "Recording" and not self.stop.is_set():
             from .capture import foreground, held
             if held(0x78) and foreground():
@@ -1154,3 +1180,5 @@ class Planner:
     def close(self):
         self.stop.set()
         self.root.destroy()
+        if updates.ENABLED:
+            updates.apply_on_close()

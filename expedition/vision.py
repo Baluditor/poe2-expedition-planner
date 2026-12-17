@@ -1,4 +1,3 @@
-import json
 import math
 import shutil
 import subprocess
@@ -10,6 +9,7 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
+from .catalog import ACTIVE
 from .rewards import ROOT, possibilities, read_reward
 
 
@@ -18,7 +18,7 @@ def _decode(hexadecimal):
     return np.array([int(x, 16) * 17 for x in hexadecimal], np.uint8).reshape(side, side)
 
 
-FEATURES = {k: _decode(v) for k, v in json.loads((ROOT / "features.json").read_text())}
+FEATURES = {k: _decode(v) for k, v in ACTIVE["payload"]["features"]}
 GLYPHS = {k: v for k, v in FEATURES.items() if k[0].isupper()}
 ANCHORS = {
     # Channel and minimum correlation at a 1440 pixel reference height.

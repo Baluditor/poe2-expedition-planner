@@ -1,10 +1,12 @@
-"""Build the offline Windows installer with the project's isolated Python interpreter."""
+"""Build a self-contained Velopack installer plus the release feed and packages."""
 import argparse
 import hashlib
 import importlib.metadata
+import json
 import os
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,9 +17,15 @@ from icon import make_icon
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from expedition.catalog import create_catalog
+
+
 APP = "Expedition Planner"
-VERSION = "1.1.0"
+APP_ID = "ExpeditionPlanner"
+VERSION = (ROOT / "VERSION").read_text("ascii").strip()
 RELEASE = ROOT / "release"
+INSTALLER = "Expedition-Planner-Setup.exe"
 
 
 def copy_ocr(source, target):
@@ -56,7 +64,7 @@ def copy_notices(tesseract, bundle):
                       (tesseract / "doc/AUTHORS", "Tesseract authors.txt"),
                       (ROOT / "packaging/Third-party notices.txt", "Third-party notices.txt")]:
         shutil.copy2(src, notices / name)
-    for name in ("opencv-python-headless", "mss", "pillow", "numpy", "pyinstaller"):
+    for name in ("opencv-python-headless", "mss", "pillow", "numpy", "pyinstaller", "velopack"):
         package = importlib.metadata.distribution(name)
         for file in package.files:
             if ".dist-info" in str(file) and file.name.lower().startswith(("license", "copying")):
@@ -65,29 +73,33 @@ def copy_notices(tesseract, bundle):
                 shutil.copy2(package.locate_file(file), dst)
 
 
-def compile_app(work, bundle):
+def catalog_bytes():
+    files = ("expedition/features.json", "expedition/recipes.json", "expedition/defaults.json")
+    revision = subprocess.check_output(["git", "rev-list", "--count", "HEAD", "--", *files], cwd=ROOT)
+    return create_catalog(ROOT / "expedition", max(1, int(revision)))
+
+
+def compile_app(work, bundle, version):
     icon = work / "planner.ico"
     make_icon(icon)
+    (work / "VERSION").write_text(version, encoding="ascii")
+    (work / "catalog-v1.json").write_bytes(catalog_bytes())
+    template = (ROOT / "packaging/version.txt").read_text("utf-8")
+    tup = tuple(map(int, version.split("."))) + (0,)
+    (work / "version.txt").write_text(template.replace("VERSION_TUPLE", str(tup))
+                                      .replace("VERSION_TEXT", version), encoding="utf-8")
     options = [
         sys.executable, "-m", "PyInstaller", "--name", APP, "--windowed", "--onedir",
         "--noconfirm", "--clean", "--noupx", "--log-level", "WARN",
         "--distpath", bundle.parent, "--workpath", work / "work", "--specpath", work,
-        "--version-file", ROOT / "packaging/version.txt", "--icon", icon,
+        "--version-file", work / "version.txt", "--icon", icon,
+        "--add-data", f"{work / 'catalog-v1.json'}:expedition",
+        "--add-data", f"{work / 'VERSION'}:expedition",
         "--add-data", f"{icon}:expedition",
     ]
-    for name in ("recipes.json", "features.json", "example.json", "barren_atoll.json"):
+    for name in ("example.json", "barren_atoll.json"):
         options += ["--add-data", f"{ROOT / 'expedition' / name}:expedition"]
     subprocess.run([*options, ROOT / "launcher.py"], cwd=ROOT, check=True)
-
-
-def uninstall_manifest(bundle, path):
-    # Only remove files we shipped. A user may have placed their own maps here.
-    files = sorted(bundle.rglob("*"), reverse=True)
-    with path.open("w", encoding="utf-8-sig") as out:
-        for item in files:
-            operation = "RMDir" if item.is_dir() else "Delete"
-            name = str(item.relative_to(bundle)).replace("$", "$$")
-            out.write(f'{operation} "$INSTDIR\\{name}"\n')
 
 
 def check_app(bundle, work):
@@ -101,14 +113,15 @@ def check_app(bundle, work):
                    timeout=90, check=True)
 
 
-def make_setup(work, bundle, compiler):
-    uninstall_manifest(bundle, work / "remove.nsh")
-    RELEASE.mkdir(exist_ok=True)
-    setup = RELEASE / f"Expedition-Planner-Setup-{VERSION}.exe"
+def make_setup(work, bundle, compiler, version, output):
+    output.mkdir(parents=True, exist_ok=True)
     subprocess.run([
-        compiler, "/V2", f"/DVERSION={VERSION}", f"/DWORK={work}", f"/DBUNDLE={bundle}",
-        f"/DOUTPUT={setup}", ROOT / "packaging/setup.nsi",
+        compiler, "pack", "--packId", APP_ID, "--packVersion", version, "--packTitle", APP,
+        "--packAuthors", "Baluditor", "--mainExe", f"{APP}.exe", "--packDir", bundle,
+        "--icon", work / "planner.ico", "--runtime", "win-x64", "--noPortable", "--outputDir", output,
     ], check=True, cwd=ROOT)
+    setup = output / INSTALLER
+    (output / f"{APP_ID}-win-Setup.exe").replace(setup)
     with setup.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
     setup.with_suffix(".exe.sha256").write_text(f"{digest}  {setup.name}\n", encoding="ascii")
@@ -118,18 +131,23 @@ def make_setup(work, bundle, compiler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ocr", type=Path, default=Path(r"C:\Program Files\Tesseract-OCR"))
-    parser.add_argument("--makensis", default=shutil.which("makensis.exe"))
+    parser.add_argument("--vpk", default=shutil.which("vpk.exe"))
+    parser.add_argument("--version", default=VERSION)
+    parser.add_argument("--output", type=Path, default=RELEASE)
     args = parser.parse_args()
-    if not args.makensis or not (args.ocr / "tessdata/eng.traineddata").is_file():
-        parser.error("Provide the NSIS compiler with --makensis and the Tesseract folder with --ocr.")
+    if not args.vpk or not (args.ocr / "tessdata/eng.traineddata").is_file():
+        parser.error("Provide the Velopack CLI with --vpk and Tesseract with --ocr.")
+    if not re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", args.version):
+        parser.error("Use a three-part release version.")
     if sys.platform != "win32" or sys.maxsize < 2**32 or sys.version_info[:2] != (3, 12):
         parser.error("Use 64-bit Python 3.12 for Windows.")
-    subprocess.run([sys.executable, "-m", "unittest", "-q", "test_expedition"], cwd=ROOT, check=True)
+    subprocess.run([sys.executable, "-m", "unittest", "-q", "test_expedition", "test_updates"],
+                   cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(prefix="ExpeditionBuild-") as directory:
         work = Path(directory)
         bundle = work / "dist" / APP
-        compile_app(work, bundle)
+        compile_app(work, bundle, args.version)
         copy_ocr(args.ocr.resolve(), bundle / "_internal/expedition/ocr")
         copy_notices(args.ocr.resolve(), bundle)
         check_app(bundle, work)
-        make_setup(work, bundle, args.makensis)
+        make_setup(work, bundle, args.vpk, args.version, args.output.resolve())

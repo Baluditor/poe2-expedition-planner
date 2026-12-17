@@ -1,20 +1,19 @@
 import json
 import math
-import os
 import re
 import time
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
-from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
-ROOT = Path(__file__).parent
-DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Expedition Planner"
-LEAGUE = "Conquerors of Wraeclast"
+from .catalog import ACTIVE, DATA, DEFAULTS, ROOT
+
+
+LEAGUE = DEFAULTS["league"]
 MARKET = "https://poe.ninja/poe2/api/economy/exchange/current/overview?"
 FEEDS = ("Currency", "Runes", "Expedition", "SoulCores", "UncutGems", "LineageSupportGems")
 
@@ -40,7 +39,7 @@ class Reward:
 
 RECIPES = tuple(
     Reward(name, count, tuple(runes))
-    for name, count, *runes in json.loads((ROOT / "recipes.json").read_text("utf-8"))
+    for name, count, *runes in ACTIVE["payload"]["recipes"]
 )
 NAMES = {key(r.name): r.name for r in RECIPES}
 
@@ -121,7 +120,7 @@ def market_prices(league=LEAGUE, refresh=False, directory=DATA):
                 or not 0 <= saved["checked"] <= now or not isinstance(saved.get("prices"), dict)):
             saved = {}
         if refresh and time.time() - now < 8 and now - saved.get("checked", 0) >= 3600:
-            headers = {"User-Agent": "ExpeditionPlanner/1.1 (desktop tool)"}
+            headers = {"User-Agent": "ExpeditionPlanner (desktop tool)"}
             if saved.get("etag"):
                 headers["If-None-Match"] = saved["etag"]
             query = urlencode({"league": league, "type": category})
