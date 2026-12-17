@@ -1,0 +1,146 @@
+import json
+import math
+import os
+import re
+import time
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+from functools import lru_cache
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+ROOT = Path(__file__).parent
+DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Expedition Planner"
+LEAGUE = "Conquerors of Wraeclast"
+MARKET = "https://poe.ninja/poe2/api/economy/exchange/current/overview?"
+FEEDS = ("Currency", "Runes", "Expedition", "SoulCores", "UncutGems", "LineageSupportGems")
+
+
+def key(name):
+    return re.sub("[^a-z0-9]", "", name.casefold())
+
+
+@dataclass(frozen=True)
+class Reward:
+    name: str
+    count: int = 1
+    runes: tuple[str, ...] = ()
+
+    @property
+    def label(self):
+        return f"{self.count}x {self.name}"
+
+    def value(self, prices):
+        price = prices.get(key(self.name))
+        return None if price is None else price * self.count
+
+
+RECIPES = tuple(
+    Reward(name, count, tuple(runes))
+    for name, count, *runes in json.loads((ROOT / "recipes.json").read_text("utf-8"))
+)
+NAMES = {key(r.name): r.name for r in RECIPES}
+
+
+@lru_cache(maxsize=512)
+def possibilities(slots):
+    """Empty sockets are wildcards. Filled sockets have fixed positions."""
+    return tuple(
+        r for r in RECIPES if len(r.runes) <= len(slots)
+        and all(not glyph or (i < len(r.runes) and glyph == r.runes[i])
+                for i, glyph in enumerate(slots))
+    )
+
+
+def read_reward(text):
+    match = re.search(r"(?<!\d)([1-9]\d?|[Il|])\s*[xX×]\s*(.+)", text)
+    if not match:
+        return None
+    amount, raw = match.groups()
+    count = int(amount) if amount.isdecimal() else 1
+    slug = key(raw)
+    if len(slug) < 3:
+        return None
+    name = NAMES.get(slug)
+    if not name and len(slug) >= 9:
+        # A near miss on the level or tier can multiply an item's price.
+        candidates = sorted(
+            (SequenceMatcher(None, slug, other).ratio(), other) for other in NAMES
+            if abs(len(slug) - len(other)) <= 2
+            and re.findall(r"\d+", slug) == re.findall(r"\d+", other)
+        )
+        if candidates and candidates[-1][0] >= 0.92 and (
+            len(candidates) == 1 or candidates[-1][0] - candidates[-2][0] > 0.04
+        ):
+            name = NAMES[candidates[-1][1]]
+    if not name:
+        return None
+    matched = [r for r in RECIPES if r.name == name and r.count == count]
+    return matched[0] if len(matched) == 1 else Reward(name, count)
+
+
+def exchange_prices(payload):
+    core = payload["core"]
+    rates = core["rates"]
+    base = core["primary"]
+    factor = 1.0 if base == "exalted" else float(rates["exalted"])
+    names = {item["id"]: item["name"] for item in payload["items"]}
+    prices = {}
+    for line in payload["lines"]:
+        item = line["id"]
+        if item not in names or not line.get("primaryValue"):
+            continue
+        value = float(line["primaryValue"]) * factor
+        if item in rates and rates[item]:
+            value = factor / float(rates[item])
+        if math.isfinite(value) and value > 0:
+            prices[key(names[item])] = value
+    if not prices:
+        raise ValueError("No quotes for this category.")
+    return prices
+
+
+def market_prices(league=LEAGUE, refresh=False, directory=DATA):
+    """Read the local cache. Only an explicit refresh can contact poe.ninja."""
+    cache = directory / ("prices-" + key(league)[:80] + ".json")
+    try:
+        feeds = json.loads(cache.read_text("utf-8"))
+    except (OSError, ValueError):
+        feeds = {}
+    now = time.time()
+    prices = {"exaltedorb": 1.0}
+    unavailable = []
+    for category in FEEDS:
+        saved = feeds.get(category, {})
+        if refresh and now - saved.get("checked", 0) >= 3600:
+            headers = {"User-Agent": "ExpeditionPlanner/1.0 (personal desktop tool)"}
+            if saved.get("etag"):
+                headers["If-None-Match"] = saved["etag"]
+            query = urlencode({"league": league, "type": category})
+            try:
+                with urlopen(Request(MARKET + query, headers=headers), timeout=5) as response:
+                    saved = {"prices": exchange_prices(json.load(response)),
+                             "checked": now, "etag": response.headers.get("ETag")}
+            except HTTPError as exc:
+                if exc.code == 304 and saved:
+                    saved["checked"] = now
+                elif exc.code == 429:
+                    refresh = False
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            feeds[category] = saved
+        age = now - saved.get("checked", 0)
+        if age < 86400:
+            prices.update(saved.get("prices", {}))
+        if age >= 3600:
+            unavailable.append(category)
+    if feeds:
+        directory.mkdir(parents=True, exist_ok=True)
+        if any(f.get("checked") == now for f in feeds.values()):
+            temp = cache.with_suffix(".tmp")
+            temp.write_text(json.dumps(feeds), encoding="utf-8")
+            temp.replace(cache)
+    return prices, unavailable

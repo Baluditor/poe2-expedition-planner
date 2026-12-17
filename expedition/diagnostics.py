@@ -1,0 +1,57 @@
+"""Check the installed copy without connecting to a network or capturing the desktop."""
+import sys
+import tempfile
+from pathlib import Path
+
+import cv2 as cv
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from .app import Planner
+from .capture import ClientRect
+from .planner import currency_counts, plan
+from .render import export_screenshot
+from .rewards import ROOT
+from .scout import Survey
+from .vision import charge_count, ocr_rows, tesseract
+
+
+def self_test(root):
+    if getattr(sys, "frozen", False):
+        assert Path(tesseract()).parent == ROOT / "ocr"
+        assert (ROOT / "planner.ico").is_file()
+    app = Planner(root)
+    app.screenshot_example()
+    root.update()
+    assert app.route.remnants == 13
+    assert currency_counts(app.survey.markers, app.route)["Gold"] == (2, 2)
+    assert ClientRect(1, 0, 0, 640, 480).capture_region()["width"] == 640
+    survey, settings = Survey.load(ROOT / "barren_atoll.json")
+    route = plan(survey.start, survey.markers, settings, {})
+    assert route.remnants == 6
+
+    line = Image.new("L", (420, 46), 230)
+    ImageDraw.Draw(line).text((12, 4), "1x Chilling Flux", font=ImageFont.truetype("segoeui.ttf", 28), fill=15)
+    assert ocr_rows([np.asarray(line)])[0].name == "Chilling Flux"
+    box = Image.new("RGB", (50, 34))
+    ImageDraw.Draw(box).text((25, 16), "19", font=ImageFont.truetype("segoeuib.ttf", 18),
+                             fill="white", anchor="mm")
+    frame = np.zeros((1440, 2560, 3), np.uint8)
+    frame[1234:1268, 1689:1739] = np.asarray(box)
+    assert charge_count(frame) == 19
+    survey.background = frame
+    with tempfile.TemporaryDirectory() as directory:
+        image = Path(directory) / "route.png"
+        export_screenshot(image, survey, route, settings)
+        assert cv.imdecode(np.fromfile(image, np.uint8), cv.IMREAD_COLOR).shape == frame.shape
+        video = str(Path(directory) / "sample.avi")
+        writer = cv.VideoWriter(video, cv.VideoWriter_fourcc(*"MJPG"), 2, (320, 240))
+        try:
+            writer.write(frame[:240, :320].copy())
+        finally:
+            writer.release()
+        reader = cv.VideoCapture(video)
+        try:
+            assert reader.read()[0]
+        finally:
+            reader.release()

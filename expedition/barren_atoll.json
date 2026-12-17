@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "start": [
+    1229,
+    916
+  ],
+  "settings": {
+    "count": 15,
+    "reach": 112,
+    "radius": 40,
+    "mode": "Most remnants"
+  },
+  "markers": [
+    {
+      "pos": [
+        633,
+        566
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        941,
+        605
+      ],
+      "kind": "Gold",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1251,
+        706
+      ],
+      "kind": "Remnant",
+      "slots": [
+        "Cold",
+        "Cyclonic",
+        "Prismatic",
+        "Death",
+        "Tidal",
+        "Moon"
+      ],
+      "crown": 4,
+      "offers": [
+        {
+          "name": "Chilling Flux",
+          "count": 1,
+          "runes": [
+            "Cold",
+            "Cyclonic",
+            "Prismatic",
+            "Death",
+            "Tidal",
+            "Moon"
+          ]
+        }
+      ],
+      "source": "Runes",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        837,
+        662
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1075,
+        411
+      ],
+      "kind": "Mystery",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1399,
+        599
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        693,
+        1023
+      ],
+      "kind": "Gold",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1378,
+        530
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        560,
+        837
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        493,
+        815
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1111,
+        1135
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1336,
+        659
+      ],
+      "kind": "Remnant",
+      "slots": [
+        "",
+        "Ward",
+        ""
+      ],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        789,
+        1020
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1037,
+        441
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1152,
+        414
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1103,
+        754
+      ],
+      "kind": "Gold",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1151,
+        1129
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        629,
+        990
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        957,
+        1111
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1041,
+        476
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1132,
+        1186
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Map",
+      "override": null,
+      "avoid": false
+    }
+  ],
+  "unmatched": []
+}

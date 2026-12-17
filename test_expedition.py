@@ -1,0 +1,476 @@
+import json
+import math
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import cv2 as cv
+import numpy as np
+
+from expedition.planner import (Marker, Settings, _extra_currency, count_bound, currency_counts,
+                                evaluate_placements, pick, plan)
+from expedition.render import View, currency_text, export_screenshot, fit, map_image, names
+from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
+from expedition.scout import Survey, nearest, translation
+from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons
+
+
+def example_frame(survey):
+    """Make a test image from the recognition templates without storing player screenshots."""
+    image = np.full((1014, 1253, 3), (51, 61, 76), np.uint8)
+    colors = {"Remnant": (.48, .79, 1), "X": (.91, .94, 1),
+              "Chest": (1, .83, .4), "Gold": (1, .83, .28),
+              "Mystery": (1.2, 1, .65), "Start": (.98, 1, .95)}
+    for icon in survey.landmarks():
+        x, y = round(icon.x), round(icon.y)
+        shape = FEATURES["map:" + icon.kind][:, :, None]
+        image[y-9:y+9, x-9:x+9] = np.clip(shape*colors[icon.kind], 0, 255)
+    return image
+
+
+class RoutingTests(unittest.TestCase):
+    def check_route(self, start, markers, settings, result):
+        self.assertLessEqual(len(result.steps), settings.count)
+        seen = set()
+        previous = start
+        for step in result.steps:
+            self.assertLessEqual(math.dist(previous, step.pos), settings.reach + 1e-6)
+            covered = {i for i, marker in enumerate(markers)
+                       if math.dist(marker.pos, step.pos) <= settings.radius + 1e-7}
+            self.assertEqual(covered - seen, set(step.hits))
+            self.assertFalse(any(markers[i].avoid for i in covered))
+            seen.update(covered)
+            previous = step.pos
+        self.assertEqual(seen, set(result.choices))
+        self.assertEqual(result.remnants, sum(markers[i].kind == "Remnant" for i in seen))
+        self.assertAlmostEqual(result.score, sum(p.points for p in result.choices.values()))
+
+    def test_barren_atoll(self):
+        s, settings = Survey.load(ROOT / "barren_atoll.json")
+        self.assertEqual(len(names(s.markers)), 7)
+        result = plan(s.start, s.markers, settings, {"chillingflux": 18})
+        self.check_route(s.start, s.markers, settings, result)
+        self.assertEqual((len(result.steps), result.remnants), (15, 6))
+        self.assertEqual(result.remnants, count_bound(s.start, s.markers, settings))
+        self.assertEqual(count_bound(s.start, s.markers, Settings(17)), 6)
+        self.assertEqual(count_bound(s.start, s.markers, Settings(18)), 7)
+        self.assertEqual(result.priced_total, 18)
+
+    def test_screenshot_route_priorities(self):
+        s, settings = Survey.load(ROOT / "example.json")
+        for mode in ("Most remnants", "Most currency"):
+            st = Settings(settings.count, settings.reach, settings.radius, mode)
+            route = plan(s.start, s.markers, st, {})
+            self.check_route(s.start, s.markers, st, route)
+            counts = currency_counts(s.markers, route)
+            self.assertEqual(counts["Gold"], (2, 2))
+            if mode == "Most remnants":
+                self.assertEqual(route.remnants, 13)
+                self.assertGreaterEqual(counts["Chest"][0], 7)
+            else:
+                self.assertEqual(counts["Chest"], (11, 11))
+                self.assertGreaterEqual(route.remnants, 9)
+            rounded = [tuple(round(x) for x in center) for center in route.centers]
+            replay = evaluate_placements(s.start, s.markers, st, {}, rounded)
+            self.assertEqual(replay.choices, route.choices)
+
+    def test_competing_goals(self):
+        markers = [Marker((10, 0), override=3), Marker((11, 0), override=2),
+                   Marker((-10, 0), override=50)]
+        for mode, count, score in [("Most remnants", 2, 5), ("Remnant value", 1, 50)]:
+            settings = Settings(1, 10, 2, mode)
+            route = plan((0, 0), markers, settings, {})
+            self.check_route((0, 0), markers, settings, route)
+            self.assertEqual((route.remnants, route.score), (count, score))
+
+    def test_currency_count_value_and_rare_tiebreak(self):
+        markers = [Marker((0, -9)), Marker((9, 0), "Chest"), Marker((10, 0), "Chest"),
+                   Marker((-10, 0), "Gold")]
+        for mode, expected, score in (("Most currency", {1, 2}, 4),
+                                      ("Most remnants", {0}, 9),
+                                      ("Remnant value", {3}, 18),
+                                      ("Priced items only", set(), 0)):
+            settings = Settings(1, 10, 2, mode)
+            route = plan((0, 0), markers, settings, {})
+            self.check_route((0, 0), markers, settings, route)
+            self.assertEqual(set(route.choices), expected)
+            self.assertEqual(route.score, score)
+            self.assertEqual(route.priced_total, 0)
+        settings = Settings(1, 10, 2, "Most currency")
+        markers.append(Marker((-9, 0), "Chest"))
+        route = plan((0, 0), markers, settings, {})
+        self.assertEqual(set(route.choices), {3, 4})
+        self.assertEqual(currency_counts(markers, route), {"Chest": (1, 3), "Gold": (1, 1)})
+
+    def test_link_can_reach_an_extra_chest_without_changing_remnants(self):
+        markers = [Marker((16, 0)), Marker((8, 5), "Chest")]
+        settings = Settings(2, 10, 2, "Most remnants")
+        orig = evaluate_placements((0, 0), markers, settings, {}, [(8, 0), (16, 0)])
+        route = _extra_currency((0, 0), markers, settings, {}, orig)
+        self.check_route((0, 0), markers, settings, route)
+        self.assertEqual([s.hits for s in route.steps], [(1,), (0,)])
+        markers.append(Marker((8, 5), "X", avoid=True))
+        self.assertEqual(_extra_currency((0, 0), markers, settings, {}, orig), orig)
+
+    def test_repeated_hits_count_one_chest_once(self):
+        markers = [Marker((9, 0), "Gold"), Marker((20, 0), "Chest")]
+        route = evaluate_placements((0, 0), markers, Settings(2, 10, 3), {}, [(8, 0), (10, 0)])
+        self.assertEqual(route.score, 18)
+        self.assertEqual(currency_counts(markers, route), {"Chest": (0, 1), "Gold": (1, 1)})
+        self.assertIn("1/1 rare", currency_text(markers, route))
+
+    def test_exact_limit_links_and_exclusions(self):
+        markers = [Marker((33, 0)), Marker((33.1, 0)), Marker((20, 0), "Chest")]
+        settings = Settings(3, 10, 3)
+        result = plan((0, 0), markers, settings, {})
+        self.check_route((0, 0), markers, settings, result)
+        self.assertEqual([s.hits for s in result.steps], [(), (2,), (0,)])
+        markers[2].avoid = True
+        self.assertEqual(plan((0, 0), markers, settings, {}).steps, ())
+
+    def test_shared_circle_and_overlapping_exclusion(self):
+        markers = [Marker((9, -4)), Marker((9, 4))]
+        settings = Settings(1, 10, 4)
+        result = plan((0, 0), markers, settings, {})
+        self.check_route((0, 0), markers, settings, result)
+        self.assertEqual(result.remnants, 2)
+        markers.append(Marker((9, 0), avoid=True))
+        result = plan((0, 0), markers, settings, {})
+        self.check_route((0, 0), markers, settings, result)
+        self.assertEqual(result.remnants, 1)
+
+    def test_order_changes_carry_bonus(self):
+        early = Marker((10, 0), slots=("Power", "Moon"), crown=0)
+        late = Marker((0, 10))
+        result = plan((0, 0), [late, early], Settings(2, 15, 1), {})
+        self.assertEqual(result.steps[0].hits, (1,))
+        self.assertEqual(result.choices[1].points, 7)
+        late.pos = (10, 1)
+        result = plan((0, 0), [late, early], Settings(1, 15, 2), {})
+        self.assertEqual(result.choices[1].points, 1)
+
+    def test_empty_and_unreachable(self):
+        for markers in ([], [Marker((16, 0))], [Marker((9, 0), avoid=True)]):
+            settings = Settings(1, 10, 5)
+            self.assertEqual(plan((0, 0), markers, settings, {}).steps, ())
+            self.assertEqual(count_bound((0, 0), markers, settings), 0)
+
+
+class RewardTests(unittest.TestCase):
+    def test_full_and_partial_glyphs(self):
+        row = Bar(0, 0, ("Cold", "Cyclonic", "Prismatic", "Death", "Tidal", "Moon"), 4)
+        self.assertEqual(row.selected[0].name, "Chilling Flux")
+        self.assertEqual(Bar(0, 0, ("", "Ward", "")).selected, ())
+
+    def test_ocr(self):
+        self.assertEqual(read_reward("6x Armourers Scrap").label, "6x Armourer's Scrap")
+        self.assertEqual(read_reward("Ix Chilling Flux").count, 1)
+        self.assertIsNone(read_reward("12x Unknown reward"))
+        self.assertIsNone(read_reward("Chilling Flux"))
+
+    def test_stack_or_carry_but_only_one_offer(self):
+        offers = (Reward("A", 3, ("Moon", "Sky")), Reward("B", 1, ("Power", "Fire")))
+        m = Marker((1, 1), offers=offers, crown=0)
+        prices = {"a": 5, "b": 12}
+        self.assertEqual(pick(m, prices, "Remnant value", 0).price, 15)
+        self.assertEqual(pick(m, prices, "Remnant value", 2).price, 12)
+        self.assertEqual(pick(m, prices, "Priced items only", 2).price, 15)
+        self.assertEqual(pick(Marker((0, 0)), prices, "Priced items only").points, 0)
+
+    def test_exchange_rates(self):
+        data = {"core": {"rates": {"exalted": 150}, "primary": "divine"},
+                "items": [{"id": "exalted", "name": "Exalted Orb"}, {"id": "test", "name": "Sample"}],
+                "lines": [{"id": "test", "primaryValue": .5}, {"id": "exalted", "primaryValue": .01}]}
+        self.assertEqual(exchange_prices(data), {"exaltedorb": 1, "sample": 75})
+
+    @patch("expedition.rewards.urlopen")
+    def test_offline_cache_expiry(self, http):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d) / "prices-test.json"
+            for age, expected in [(60, True), (7200, True), (90000, False)]:
+                cache.write_text(json.dumps({"Currency": {"prices": {"orb": 3},
+                                                           "checked": time.time()-age}}))
+                prices, missing = market_prices("Test", directory=Path(d))
+                self.assertEqual("orb" in prices, expected)
+                self.assertEqual("Currency" in missing, age >= 3600)
+        http.assert_not_called()
+
+
+class ScreenshotTests(unittest.TestCase):
+    def setUp(self):
+        self.survey, self.settings = Survey.load(ROOT / "example.json")
+        self.survey.background = example_frame(self.survey)
+        self.route = evaluate_placements(self.survey.start, self.survey.markers,
+                                         self.settings, {}, self.survey.saved_centers)
+
+    def test_native_map_and_partially_covered_stones(self):
+        s = Survey()
+        s.set_map_image(self.survey.background[:, :, ::-1].copy())
+        self.assertEqual(s.start, (814, 752))
+        self.assertEqual(s.origin, (0, 0))
+        self.assertEqual(len(names(s.markers)), 13)
+        self.assertTrue(np.array_equal(s.background, self.survey.background))
+        self.assertEqual((len(self.route.steps), self.route.remnants), (21, 13))
+        self.assertEqual(len(set(i for t in self.route.steps for i in t.hits)),
+                         sum(len(t.hits) for t in self.route.steps))
+
+    def test_recording_joins_two_color_views_and_revisits_the_first(self):
+        image = self.survey.background
+        right = image[:, 220:, ::-1].copy()
+        left = image[:, :-220, ::-1].copy()
+        s = Survey()
+        s.process(right)
+        first_count = len(s.markers)
+        s.process(left)
+        self.assertGreater(len(s.markers), first_count)
+        self.assertEqual(s.origin, (-220, 0))
+        self.assertEqual(s.start, (594, 752))
+        np.testing.assert_array_equal(s.background, image)
+        s.process(right)
+        self.assertEqual((s.frames, s.skipped), (3, 0))
+        self.assertEqual(len(s.markers), len(self.survey.markers))
+        self.assertEqual(len(names(s.markers)), 13)
+        self.assertEqual(currency_counts(s.markers), {"Chest": (0, 11), "Gold": (0, 2)})
+        np.testing.assert_array_equal(s.background, image)
+
+    def test_currency_across_icon_sizes(self):
+        image = self.survey.background[:, :, ::-1].copy()
+        for scale in (.75, .9, 1., 1.25):
+            with self.subTest(scale=scale):
+                view = cv.resize(image, None, fx=scale, fy=scale)
+                icons = minimap_icons(view, crop=False)
+                for kind, count in (("Chest", 11), ("Gold", 2)):
+                    targets = [m.pos for m in self.survey.markers if m.kind == kind]
+                    detected = [(i.x/scale, i.y/scale) for i in icons if i.kind == kind]
+                    self.assertEqual(len(detected), count)
+                    for target in targets:
+                        self.assertLess(min(math.dist(p, target) for p in detected), 3)
+
+    def test_rescan_currency_on_registered_screenshot(self):
+        s = self.survey
+        s.set_map_image(s.background[40:, 44:, ::-1].copy())
+        s.markers = [m for m in s.markers if m.kind not in ("Gold", "Chest")]
+        s.markers.append(Marker((772, 144), "Chest", source="Manual", override=7))
+        prior = list(s.markers)
+        s.rescan_currency()
+        self.assertEqual(currency_counts(s.markers), {"Chest": (0, 12), "Gold": (0, 1)})
+        self.assertEqual(s.markers[len(prior)-1].kind, "Chest")
+        self.assertEqual(s.markers[:len(prior)], prior)
+        self.assertTrue(any(math.dist(m.pos, (104, 525)) < 2 for m in s.markers))
+        after = list(s.markers)
+        s.rescan_currency()
+        self.assertEqual(s.markers, after)
+        with self.assertRaisesRegex(ValueError, "no screenshot"):
+            Survey().rescan_currency()
+
+    def test_map_stitch_drops_window_edges_and_keeps_new_chests(self):
+        s = Survey()
+        views = []
+        for dx in (0, 220, 0):
+            frame = np.full((1440, 2560, 3), (10, 30, 60), np.uint8)
+            frame[:120] = frame[1230:] = frame[:, 2050:] = (0, 0, 255)
+            icons = [Icon("Start", 770+dx, 700, 1), Icon("Remnant", 1180+dx, 765, 1)]
+            if dx:
+                icons.append(Icon("Chest", 980+dx, 720, 1))
+                frame[714:726, 974+dx:986+dx] = (32, 118, 170)
+            else:
+                icons.append(Icon("Gold", 1250, 550, 1))
+            views.append((frame, icons, [], False))
+        with patch("expedition.scout.analyze_frame", side_effect=views), \
+                patch("expedition.scout.rune_bars", return_value=[]), \
+                patch("expedition.scout.charge_count", return_value=15):
+            for _ in views:
+                s.process(None)
+        self.assertEqual((s.frames, s.skipped), (3, 0))
+        self.assertLess(s.background.shape[0], 600)
+        self.assertLess(s.background.shape[1], 900)
+        self.assertFalse((s.background[:, :, 0] == 255).any())
+        self.assertEqual(currency_counts(s.markers), {"Chest": (0, 1), "Gold": (0, 1)})
+        x, y = s.origin
+        self.assertEqual(tuple(s.background[720-y, 980-x]), (170, 118, 32))
+
+    def test_existing_route_alignment(self):
+        s = self.survey
+        image = s.background[40:, 44:, ::-1].copy()
+        s.set_map_image(image)
+        self.assertEqual(s.origin, (44, 40))
+        self.assertEqual(s.start, (814, 752))
+        self.assertFalse(s.start_mismatch)
+        old_image = s.background
+        with self.assertRaises(ValueError):
+            s.set_map_image(np.zeros_like(image))
+        self.assertIs(s.background, old_image)
+        s.start = (565, 726)
+        s.set_map_image(image)
+        self.assertTrue(s.start_mismatch)
+        self.assertEqual(s.start, (565, 726))
+
+    def test_full_color_export_and_original(self):
+        s = self.survey
+        size = (1253, 1014)
+        view = View(1, 0, 0)
+        raw = map_image(size, s, self.route, 40, view, original=True)
+        self.assertTrue(np.array_equal(s.background, np.asarray(raw)))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"route.png"
+            export_screenshot(path, s, self.route, self.settings)
+            output = cv.imread(str(path))[:, :, ::-1]
+        self.assertEqual(output.shape, (1014, 1253, 3))
+        # A regular chest at (506, 492) now has a ring. Plain ground stays untouched.
+        np.testing.assert_array_equal(output[515:615, 500:600], s.background[515:615, 500:600])
+        self.assertFalse(np.array_equal(output[480:505, 494:519], s.background[480:505, 494:519]))
+        for x,y in self.route.centers:
+            x,y = round(x),round(y)
+            self.assertFalse(np.array_equal(output[y-8:y+8, x-8:x+8],
+                                            s.background[y-8:y+8, x-8:x+8]))
+        for size in [(640, 480), (1950, 1100)]:
+            view = fit(size, s, self.route, 40)
+            for center in self.route.centers:
+                np.testing.assert_allclose(view.world(*view.screen(center)), center)
+
+    def test_save_placements_with_or_without_photo(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"survey.json"
+            for keep in (False, True):
+                self.survey.save(path, self.settings, self.route, include_image=keep)
+                loaded, settings = Survey.load(path)
+                self.assertEqual(settings, self.settings)
+                self.assertEqual(loaded.saved_centers, self.route.centers)
+                self.assertEqual(loaded.background is not None, keep)
+                if keep:
+                    np.testing.assert_array_equal(loaded.background, self.survey.background)
+
+    def test_manual_placement_checks_both_neighbors_and_exclusions(self):
+        markers = [Marker((11, 0)), Marker((14, 0)), Marker((10, 4), avoid=True)]
+        def place(*points):
+            return evaluate_placements((0,0), markers, Settings(2, 10, 3), {}, points)
+        self.assertEqual([t.hits for t in place((9,0), (12,0)).steps], [(0,), (1,)])
+        with self.assertRaisesRegex(ValueError, "Charge 1"):
+            place((11,0), (12,0))
+        with self.assertRaisesRegex(ValueError, "Charge 2"):
+            place((1,0), (12,0))
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            place((9,2), (12,0))
+        with self.assertRaisesRegex(ValueError, "charges"):
+            place((6,0), (9,0), (12,0))
+
+
+class ScoutingTests(unittest.TestCase):
+    def test_translation_rejects_a_single_match(self):
+        first = [Icon("Remnant", 3, 9, 1), Icon("Gold", 60, 70, 1)]
+        second = [Icon("Remnant", 13, 5, 1), Icon("Gold", 70, 66, 1)]
+        self.assertIsNone(translation(first, second[:1]))
+        self.assertEqual(translation(first, second), (-10, 4))
+        s = Survey()
+        s.merge(first, (0, 0))
+        s.merge(second, (-10, 4))
+        self.assertEqual(len(s.markers), 2)
+
+    def test_no_guess_between_close_remnants(self):
+        self.assertIsNone(nearest([Marker((10, 0)), Marker((20, 0))], (14, 0)))
+
+    def test_blank_hud(self):
+        self.assertIsNone(charge_count(np.zeros((1440, 2560, 3), np.uint8)))
+
+    @patch("expedition.vision.tesseract", return_value="tesseract")
+    @patch("expedition.vision.subprocess.run")
+    def test_two_digit_counter_rejects_a_dropped_digit(self, run, engine):
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        frame[1244:1256, 1705:1708] = 255
+        frame[1244:1256, 1714:1719] = 255
+        run.return_value.stdout = b"5"
+        self.assertIsNone(charge_count(frame))
+        run.return_value.stdout = b"19"
+        self.assertEqual(charge_count(frame), 19)
+        frame[1244:1256, 1705:1708] = 0
+        run.return_value.stdout = b"5"
+        self.assertEqual(charge_count(frame), 5)
+
+    def test_rune_strip_is_not_a_second_remnant(self):
+        s = Survey()
+        icons = [Icon("Start", 1229, 916, 1), Icon("Remnant", 1251, 706, .99),
+                 Icon("Remnant", 1055, 519, .75)]
+        bar = Bar(938, 511, ("Cold", "Cyclonic", "Prismatic", "Death", "Tidal", "Moon"), 4)
+        with patch("expedition.scout.analyze_frame", return_value=(
+                np.zeros((1440, 2560, 3), np.uint8), icons, [], False)), \
+                patch("expedition.scout.rune_bars", return_value=[bar]):
+            s.process(None)
+        self.assertEqual([m.pos for m in s.markers], [(1251, 706)])
+        self.assertEqual(s.markers[0].offers, bar.selected)
+
+    def test_import_preserves_manual_choice(self):
+        manual = Reward("Chaos Orb", 2)
+        m = Marker((1280, 700), offers=(manual,), source="Manual")
+        survey = Survey([m], start=(1150, 720))
+        icons = [Icon("Remnant", 1280, 700, .97), Icon("Start", 1150, 720, .95)]
+        bar = Bar(1280, 460, ("Cold", "Cyclonic", "Prismatic", "Death", "Tidal", "Moon"), 4)
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        with patch("expedition.scout.minimap_icons", return_value=icons), \
+                patch("expedition.scout.rune_bars", return_value=[bar]), \
+                patch("expedition.scout.parchment", return_value=[frame[:35, :350, 0]]), \
+                patch("expedition.scout.ocr_rows", return_value=bar.selected):
+            survey.process(frame)
+        self.assertEqual(m.offers, (manual,))
+        self.assertEqual(m.source, "Manual")
+        self.assertEqual(survey.unmatched, [bar.selected])
+
+    def test_save_reload(self):
+        s, settings = Survey.load(ROOT / "barren_atoll.json")
+        s.markers[0].avoid = True
+        s.markers[1].override = 12.5
+        s.unmatched = [(Reward("Chilling Flux"),)]
+        s.background = np.ones((100, 100), np.uint8)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "map.json"
+            s.save(path, settings)
+            loaded, restored = Survey.load(path)
+        self.assertEqual(loaded.markers, s.markers)
+        self.assertEqual(loaded.unmatched, s.unmatched)
+        self.assertEqual(settings, restored)
+        self.assertIsNone(loaded.background)
+        self.assertEqual(plan(loaded.start, loaded.markers, restored, {}),
+                         plan(s.start, s.markers, settings, {}))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows capture")
+    def test_auto_capture_discards_a_focus_change(self):
+        from expedition.windows import ClientRect
+        from expedition.capture import live_frames
+        client = ClientRect(1, 0, 0, 640, 480)
+        stop = Mock()
+        stop.wait.side_effect = [False, False, False, True]
+        stop.is_set.return_value = False
+        with patch("expedition.capture.held", return_value=False), \
+                patch("expedition.capture.foreground", side_effect=[None, client, None, client, client]), \
+                patch("expedition.capture.time.monotonic", side_effect=[0, 0, 1, 1]), \
+                patch("expedition.capture.mss.mss") as factory:
+            reader = factory.return_value.__enter__.return_value
+            reader.grab.side_effect = [np.zeros((2, 2, 4), np.uint8), np.ones((2, 2, 4), np.uint8)]
+            frames = list(live_frames(stop, automatic=True))
+            self.assertEqual(reader.grab.call_count, 2)
+            self.assertEqual(len(frames), 1)
+            self.assertTrue(frames[0].all())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows capture")
+    def test_one_capture_when_f7_held_and_no_capture_outside_game(self):
+        from expedition.windows import ClientRect
+        from expedition.capture import live_frames
+        client = ClientRect(1, 0, 0, 640, 480)
+        stop = Mock()
+        stop.wait.side_effect = [False, False, False, False, True]
+        stop.is_set.return_value = False
+        with patch("expedition.capture.held", side_effect=[False, True, True, False, True]), \
+                patch("expedition.capture.foreground", side_effect=[client, client, client, client, None]), \
+                patch("expedition.capture.mss.mss") as factory:
+            reader = factory.return_value.__enter__.return_value
+            reader.grab.return_value = np.zeros((480, 640, 4), np.uint8)
+            frames = list(live_frames(stop, automatic=False))
+            self.assertEqual(len(frames), 1)
+            self.assertEqual(frames[0].shape, (480, 640, 3))
+            reader.grab.assert_called_once_with(client.capture_region())
+
+
+if __name__ == "__main__":
+    unittest.main()

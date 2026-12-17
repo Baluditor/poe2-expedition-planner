@@ -1,0 +1,26 @@
+Expedition Planner 1.0.0
+
+This independent tool is unaffiliated with Grinding Gear Games. Path of Exile
+and its game content belong to Grinding Gear Games. The planner uses icon
+measurements and recipe data to recognize a player's own Expedition map.
+Recipe reference: https://poe2db.tw/us/Runeshape_Combinations
+
+The Licenses folder contains third-party notices for Python, Tcl/Tk, Pillow,
+NumPy, MSS, PyInstaller and OpenCV, including its FFmpeg components.
+PyInstaller bundles the app. NSIS builds the installer.
+https://pyinstaller.org/
+https://nsis.sourceforge.io/License
+
+English OCR runs locally using Tesseract and the English trained model.
+https://github.com/tesseract-ocr/tesseract
+https://github.com/tesseract-ocr/tessdata_fast
+https://github.com/UB-Mannheim/tesseract/wiki
+The Windows build uses the Tesseract 5.5.0 distribution dated 2024-11-11.
+The OCR executable and required libraries are unmodified. Its supporting
+libraries include Leptonica, libarchive, curl, OpenSSL, gettext, libiconv,
+compression and image codecs, and the MinGW runtime.
+https://github.com/DanBloomberg/leptonica
+https://github.com/UB-Mannheim/tesseract
+https://packages.msys2.org/
+https://www.mingw-w64.org/
+https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html

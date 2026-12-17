@@ -1,0 +1,4 @@
+mss==10.1.0
+numpy==2.4.4
+opencv-python-headless==4.13.0.92
+pillow==12.2.0

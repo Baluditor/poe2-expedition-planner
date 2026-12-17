@@ -1,0 +1,563 @@
+{
+  "version": 1,
+  "start": [
+    814.0,
+    752.0
+  ],
+  "settings": {
+    "count": 21,
+    "reach": 112,
+    "radius": 40,
+    "mode": "Most remnants"
+  },
+  "markers": [
+    {
+      "pos": [
+        238.0,
+        585.0
+      ],
+      "kind": "Mystery",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        505.0,
+        813.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        957.0,
+        275.0
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1090.0,
+        476.0
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        534.0,
+        698.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        288.0,
+        831.0
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        372.0,
+        416.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1068.0,
+        581.0
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        506.0,
+        492.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1034.0,
+        545.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        863.0,
+        233.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1097.0,
+        511.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        772.0,
+        144.0
+      ],
+      "kind": "Gold",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        691.0,
+        109.0
+      ],
+      "kind": "Remnant",
+      "slots": [
+        "",
+        "",
+        "",
+        ""
+      ],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        309.0,
+        346.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        232.0,
+        621.0
+      ],
+      "kind": "Remnant",
+      "slots": [
+        "",
+        "",
+        ""
+      ],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        255.0,
+        785.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [
+        {
+          "name": "Skyfall",
+          "count": 1,
+          "runes": [
+            "Tempest",
+            "Celestial",
+            "Protective",
+            "Ward"
+          ]
+        }
+      ],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        1016.0,
+        565.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [
+        {
+          "name": "Armourer's Scrap",
+          "count": 6,
+          "runes": [
+            "Moon",
+            "Adaptive",
+            "Cold"
+          ]
+        }
+      ],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        266.0,
+        764.0
+      ],
+      "kind": "X",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        752.0,
+        205.0
+      ],
+      "kind": "Remnant",
+      "slots": [
+        "",
+        "",
+        ""
+      ],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        219.0,
+        645.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        581.0,
+        722.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        104.0,
+        525.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        591.0,
+        784.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [
+        {
+          "name": "Greater Orb of Augmentation",
+          "count": 3,
+          "runes": [
+            "Rebirth",
+            "Arcane",
+            "Electrocuting",
+            "Adaptive",
+            "Bond"
+          ]
+        }
+      ],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        181.0,
+        663.0
+      ],
+      "kind": "Gold",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        620.0,
+        416.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        600.0,
+        645.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        925.0,
+        236.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        276.0,
+        878.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        248.0,
+        438.0
+      ],
+      "kind": "Chest",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        270.0,
+        451.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    },
+    {
+      "pos": [
+        394.0,
+        443.0
+      ],
+      "kind": "Remnant",
+      "slots": [],
+      "crown": -1,
+      "offers": [],
+      "source": "Example",
+      "override": null,
+      "avoid": false
+    }
+  ],
+  "centers": [
+    [
+      704.7434375,
+      754.6078344767432
+    ],
+    [
+      595.4095703125,
+      756.2490646438935
+    ],
+    [
+      488.58431202273493,
+      779.4903650077018
+    ],
+    [
+      381.646845703125,
+      756.845190336187
+    ],
+    [
+      272.29999999999995,
+      752.2986607498729
+    ],
+    [
+      218.42465994357408,
+      656.5208668362447
+    ],
+    [
+      246.05213154050864,
+      571.7974543646865
+    ],
+    [
+      261.5941534639268,
+      465.17281132137504
+    ],
+    [
+      299.3,
+      366.8008928334181
+    ],
+    [
+      387.375,
+      429.875
+    ],
+    [
+      492.90000000000003,
+      457.7234375415183
+    ],
+    [
+      586.0348609681337,
+      400.46098189994086
+    ],
+    [
+      655.2825439453125,
+      315.6409690315713
+    ],
+    [
+      729.1,
+      234.72678566683624
+    ],
+    [
+      703.7312499999999,
+      131.05117184386125
+    ],
+    [
+      799.275,
+      170.2267856668362
+    ],
+    [
+      887.1875,
+      236.15625
+    ],
+    [
+      943.6149850773976,
+      330.4514548094671
+    ],
+    [
+      1003.0996718709905,
+      422.8149126380977
+    ],
+    [
+      1059.5322112480471,
+      517.0265973125578
+    ],
+    [
+      1016.0,
+      565.0
+    ]
+  ]
+}
