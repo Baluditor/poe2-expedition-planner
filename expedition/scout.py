@@ -11,7 +11,7 @@ import cv2 as cv
 import numpy as np
 
 from .mosaic import map_bounds, map_piece, stitch
-from .planner import CURRENCY, KINDS, Marker, Settings
+from .planner import CURRENCY, KINDS, Marker, Profit, Settings
 from .rewards import Reward
 from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, rune_bars
 
@@ -278,7 +278,7 @@ class Survey:
         Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     @classmethod
-    def load(cls, path):
+    def load(cls, path, default_profit=Profit()):
         data = json.loads(Path(path).read_text("utf-8"))
         if data.get("version") != 1 or len(data["markers"]) > 300:
             raise ValueError("Unrecognized survey or too many markers.")
@@ -308,6 +308,9 @@ class Survey:
                 raise ValueError("Unknown marker or invalid gold border.")
             if row.get("override") is not None and not 0 <= row["override"] <= 1e9:
                 raise ValueError("Invalid marker score.")
+            if row.get("value_ex") is not None and (type(row["value_ex"]) not in (int, float)
+                                                     or not 0 <= row["value_ex"] <= 1e9):
+                raise ValueError("Invalid marker value in ex.")
             survey.markers.append(Marker(**row))
         survey.unmatched = [rewards(rows) for rows in data.get("unmatched", [])]
         if "map_png" in data:
@@ -334,7 +337,9 @@ class Survey:
                     survey.origin = (x+a, y+b)
                     survey.composite = True
         survey.saved_centers = tuple(point(p) for p in data.get("centers", []))
-        return survey, Settings(**data["settings"])
+        settings = data["settings"]
+        settings["profit"] = Profit(**settings["profit"]) if "profit" in settings else default_profit
+        return survey, Settings(**settings)
 
 
 def file_frames(paths, stop):

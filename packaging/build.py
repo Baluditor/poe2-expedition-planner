@@ -16,7 +16,7 @@ from icon import make_icon
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = "Expedition Planner"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RELEASE = ROOT / "release"
 
 

@@ -104,24 +104,29 @@ def exchange_prices(payload):
 
 
 def market_prices(league=LEAGUE, refresh=False, directory=DATA):
-    """Read the local cache. Only an explicit refresh can contact poe.ninja."""
+    """Use hourly quotes, retaining the last good feed for up to a day while offline."""
     cache = directory / ("prices-" + key(league)[:80] + ".json")
     try:
         feeds = json.loads(cache.read_text("utf-8"))
     except (OSError, ValueError):
+        feeds = {}
+    if not isinstance(feeds, dict):
         feeds = {}
     now = time.time()
     prices = {"exaltedorb": 1.0}
     unavailable = []
     for category in FEEDS:
         saved = feeds.get(category, {})
-        if refresh and now - saved.get("checked", 0) >= 3600:
-            headers = {"User-Agent": "ExpeditionPlanner/1.0 (personal desktop tool)"}
+        if (not isinstance(saved, dict) or type(saved.get("checked")) not in (int, float)
+                or not 0 <= saved["checked"] <= now or not isinstance(saved.get("prices"), dict)):
+            saved = {}
+        if refresh and time.time() - now < 8 and now - saved.get("checked", 0) >= 3600:
+            headers = {"User-Agent": "ExpeditionPlanner/1.1 (desktop tool)"}
             if saved.get("etag"):
                 headers["If-None-Match"] = saved["etag"]
             query = urlencode({"league": league, "type": category})
             try:
-                with urlopen(Request(MARKET + query, headers=headers), timeout=5) as response:
+                with urlopen(Request(MARKET + query, headers=headers), timeout=4) as response:
                     saved = {"prices": exchange_prices(json.load(response)),
                              "checked": now, "etag": response.headers.get("ETag")}
             except HTTPError as exc:
@@ -129,18 +134,24 @@ def market_prices(league=LEAGUE, refresh=False, directory=DATA):
                     saved["checked"] = now
                 elif exc.code == 429:
                     refresh = False
-            except (OSError, ValueError, TypeError, KeyError):
+            except OSError:
+                refresh = False
+            except (ValueError, TypeError, KeyError, AttributeError):
                 pass
             feeds[category] = saved
         age = now - saved.get("checked", 0)
         if age < 86400:
-            prices.update(saved.get("prices", {}))
+            prices.update((k, v) for k, v in saved.get("prices", {}).items()
+                          if type(v) in (float, int) and 0 < v <= 1e12)
         if age >= 3600:
             unavailable.append(category)
-    if feeds:
-        directory.mkdir(parents=True, exist_ok=True)
-        if any(f.get("checked") == now for f in feeds.values()):
+    if any(isinstance(f, dict) and f.get("checked") == now for f in feeds.values()):
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
             temp = cache.with_suffix(".tmp")
             temp.write_text(json.dumps(feeds), encoding="utf-8")
             temp.replace(cache)
+        except OSError:
+            pass  # A read-only cache should not discard a successful quote.
+    prices["exaltedorb"] = 1.0
     return prices, unavailable

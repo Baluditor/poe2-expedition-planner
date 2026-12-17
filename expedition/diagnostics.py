@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .app import Planner
 from .capture import ClientRect
-from .planner import currency_counts, plan
+from .planner import PROFIT, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
 from .scout import Survey
@@ -21,14 +21,17 @@ def self_test(root):
         assert Path(tesseract()).parent == ROOT / "ocr"
         assert (ROOT / "planner.ico").is_file()
     app = Planner(root)
+    assert app.mode.get() == PROFIT
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13
+    assert app.route.net_profit is not None
     assert currency_counts(app.survey.markers, app.route)["Gold"] == (2, 2)
     assert ClientRect(1, 0, 0, 640, 480).capture_region()["width"] == 640
     survey, settings = Survey.load(ROOT / "barren_atoll.json")
     route = plan(survey.start, survey.markers, settings, {})
-    assert route.remnants == 6
+    assert route.net_profit > 0
+    assert currency_counts(survey.markers, route)["Gold"] == (3, 3)
 
     line = Image.new("L", (420, 46), 230)
     ImageDraw.Draw(line).text((12, 4), "1x Chilling Flux", font=ImageFont.truetype("segoeui.ttf", 28), fill=15)

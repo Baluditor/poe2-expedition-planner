@@ -1,4 +1,4 @@
-Expedition Planner 1.0.0
+Expedition Planner 1.1.0
 
 This independent tool is unaffiliated with Grinding Gear Games. Path of Exile
 and its game content belong to Grinding Gear Games. The planner uses icon

@@ -40,10 +40,12 @@ def description(index, marker, choice, ids):
     if marker.kind != "Remnant":
         return KINDS[marker.kind]
     label = ids[index]
-    if marker.override is not None:
-        return f"{label}   {marker.override:g} pts"
     if choice and choice.offer:
         return f"{label}   {choice.offer.label}"
+    if choice and choice.manual:
+        return f"{label}   Manual value"
+    if marker.offers:
+        return f"{label}   Unpriced offers"
     return f"{label}   {len(marker.slots)} slots" if marker.slots else f"{label}   Unread"
 
 
@@ -51,6 +53,16 @@ def step_text(step, survey, route, ids):
     hits = sorted(step.hits, key=lambda i: i not in ids)
     return "  +  ".join(description(i, survey.markers[i], route.choices[i], ids)
                        for i in hits) or "Link"
+
+
+def step_value(step, route):
+    picks = [route.choices[i] for i in step.hits]
+    if route.net_profit is None:
+        value = sum(p.price or 0 for p in picks)
+        return f"{value:.2f} ex" if value else ""
+    value = sum(p.points for p in picks)
+    estimated = any(p.points != (p.price or 0) for p in picks)
+    return ("~" if estimated else "") + f"{value:.2f} ex" if value else ""
 
 
 def currency_text(markers, route):
@@ -265,23 +277,34 @@ def export_map(path, survey, route, settings, league, terrain=True):
     view = fit(size, survey, route, settings.radius)
     image.paste(map_image(size, survey, route, settings.radius, view, terrain=terrain), (24, 98))
     pen = ImageDraw.Draw(image)
-    pen.text((36, 16), "Expedition   /   Remnant route", font=font(29, True), fill=PAPER)
+    profit = route.net_profit
+    title = f"Expedition   /   Estimated profit {profit:,.2f} ex" if profit is not None else "Expedition   /   Remnant route"
+    pen.text((36, 16), title, font=font(29, True), fill=PAPER)
     pen.text((37, 59), f"{league}     /     {settings.mode}     /     Reach {settings.reach:g} px"
              f"     /     Radius {settings.radius:g} px", font=font(17), fill=MUTED)
     pen.text((1162, 22), f"{route.remnants} of {len(ids)} remnants", font=font(26, True), fill=LILAC)
     pen.text((1163, 60), f"{len(route.steps)} of {settings.count} charges     /     "
              f"{route.priced_total:.2f} ex priced", font=font(17), fill=AQUA)
-    pen.text((1164, 107), "PLACEMENT ORDER", font=font(15, True), fill=MUTED)
+    if profit is not None:
+        pen.text((1164, 84), f"{route.estimated_loot:,.2f} ex estimated loot   /   {route.cost:,.2f} ex cost",
+                 font=font(16), fill=GOLD)
+    pen.text((1164, 112), "PLACEMENT ORDER", font=font(15, True), fill=MUTED)
     for j, step in enumerate(route.steps):
         y = 149+j*37
         pen.text((1164, y), f"{j+1:02d}", font=font(17, True), fill=AQUA)
         label = step_text(step, survey, route, ids)
-        while pen.textlength(label, font=font(16)) > 360:
+        value = step_value(step, route) if profit is not None else ""
+        available = 360 - (pen.textlength(value, font=font(16)) + 15 if value else 0)
+        while len(label) > 1 and pen.textlength(label, font=font(16)) > available:
             label = label[:-2]+"…"
         pen.text((1206, y), label, font=font(16), fill=PAPER if step.hits else MUTED)
+        if value:
+            pen.text((1570, y), value, anchor="ra", font=font(16), fill=GOLD if value.startswith("~") else AQUA)
     pen.text((1164, height-180), currency_text(survey.markers, route), font=font(16, True), fill=AQUA)
     pen.text((1164, height-150), "Check the circles against the in-game preview.", font=font(16), fill=GOLD)
     pen.text((1164, height-120), "Terrain can block a suggested placement.", font=font(16), fill=MUTED)
+    if profit is not None:
+        pen.text((1164, height-90), "~ includes estimates. Cost is deducted once.", font=font(16), fill=MUTED)
     legend = ("Numbers mark charge centers. Small rings mark currency. Mint means covered, orange means skipped. "
               "Stars mark rare chests." if terrain and survey.background is not None
               else "R = remnant      $ = rare currency      c = currency      ? = mystery      "
