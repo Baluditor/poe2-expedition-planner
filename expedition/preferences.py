@@ -2,7 +2,7 @@
 import json
 from dataclasses import asdict, dataclass
 
-from .planner import Profit
+from .planner import MODES, PROFIT, Profit
 from .rewards import DATA, LEAGUE, key
 
 
@@ -11,18 +11,19 @@ class Preferences:
     league: str = LEAGUE
     auto_prices: bool = True
     profit: Profit = Profit()
+    mode: str = PROFIT
 
     def __post_init__(self):
         if not isinstance(self.league, str) or not key(self.league) or len(self.league) > 80:
             raise ValueError("Enter the league name as it appears on poe.ninja.")
-        if type(self.auto_prices) is not bool or not isinstance(self.profit, Profit):
+        if type(self.auto_prices) is not bool or not isinstance(self.profit, Profit) or self.mode not in MODES:
             raise ValueError("Invalid pricing preferences.")
 
     @classmethod
     def load(cls, directory=DATA):
         try:
             raw = json.loads((directory / "profit.json").read_text("utf-8"))
-            return cls(raw["league"], raw["auto_prices"], Profit(**raw["profit"]))
+            return cls(raw["league"], raw["auto_prices"], Profit(**raw["profit"]), raw.get("mode", PROFIT))
         except (OSError, KeyError, TypeError, ValueError):
             return cls()
 

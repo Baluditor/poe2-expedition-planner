@@ -1,5 +1,5 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 from .catalog import DEFAULTS
@@ -10,7 +10,13 @@ Point = tuple[float, float]
 KINDS = {"Remnant": "Remnant", "Gold": "Rare currency", "Chest": "Currency",
          "Mystery": "Mystery chest", "X": "Special site", "Flag": "Runic monster"}
 PROFIT = "Max profit"
-MODES = (PROFIT, "Priced items only", "Most remnants", "Most currency", "Remnant value", "Normal map")
+EASY = "Easy chests"
+JUICED = "Juiced remnants"
+MONEY_MODES = (PROFIT, EASY, JUICED)
+MODES = (*MONEY_MODES, "Normal map", "Priced items only", "Most remnants", "Most currency", "Remnant value")
+# Relative estimates for monster drops. Blue modifiers have no assumed resale value.
+RUNE_WEIGHT = {"Power": 1.0, "Opulent": .95, "Oath": .6, "Bond": .6, "Death": .6, "Soul": .6, "Time": .6}
+RUNE_BITS = {name: 1 << i for i, name in enumerate(RUNE_WEIGHT)}
 CURRENCY = ("Chest", "Gold")
 POINTS = {"Gold": 18, "Chest": 2, "Mystery": 1.5, "X": 0, "Flag": 1}
 SLOT_POINTS = (0, 0, 1, 2, 4, 8, 12, 19, 30, 45, 70)
@@ -29,6 +35,29 @@ class Marker:
     override: float | None = None
     avoid: bool = False
     value_ex: float | None = None
+    second_crown: int = -1
+    # A player can correct slot numbers or supply names without a readable rune bar.
+    frames: tuple[str, ...] | None = None
+
+    @property
+    def marked(self):
+        if self.frames is not None:
+            return self.frames
+        return tuple(str(j+1) for j in (self.crown, self.second_crown) if j >= 0)
+
+    def runes_for(self, offer=None):
+        return offer.runes if offer and offer.runes else self.slots
+
+    def transfers(self, offer=None):
+        slots = self.runes_for(offer)
+        names = []
+        for item in self.marked:
+            if item.isdecimal():
+                index = int(item)-1
+                item = slots[index] if 0 <= index < len(slots) else ""
+            if item in RUNE_WEIGHT and item not in names:
+                names.append(item)
+        return tuple(names)
 
 
 @dataclass(frozen=True)
@@ -41,6 +70,8 @@ class Profit:
     monster: float = DEFAULTS["profit"]["monster"]
     carry: float = DEFAULTS["profit"]["carry"]
     cost: float = DEFAULTS["profit"]["cost"]
+    juiced_base: float = 3.0
+    juiced_carry: float = 1.0
 
     def __post_init__(self):
         if any(type(x) not in (int, float) or not 0 <= x <= 1e9 for x in vars(self).values()):
@@ -70,37 +101,114 @@ class Pick:
     carry: str = ""
     bonus: float = 0
     manual: bool = False
+    later: int = 0
+    repeats: tuple[str, ...] = ()
+    monster_loot: float = 0
 
 
-def _profit_pick(marker, prices, later, profit):
+def _profit_options(marker, prices, mode, profit):
+    """Offer one stack per remnant and one fallback estimate when all quotes are missing."""
     if marker.value_ex is not None:
         offer = marker.offers[0] if len(marker.offers) == 1 else None
-        return Pick(marker.value_ex, offer, manual=True)
+        return [(Pick(marker.value_ex, offer, manual=True), ())]
     if marker.kind != "Remnant":
-        return Pick({"Gold": profit.rare, "Chest": profit.regular, "Mystery": profit.mystery,
-                     "Flag": profit.monster, "X": 0}[marker.kind])
+        value = {"Gold": profit.rare, "Chest": profit.regular, "Mystery": profit.mystery,
+                 "Flag": profit.monster, "X": 0}[marker.kind]
+        return [(Pick(value), ())]
 
-    # A fallback is for a whole unknown remnant, never a competing bid against a known price.
+    base = profit.juiced_base if mode == JUICED else 0
     quotes = [(offer, offer.value(prices)) for offer in marker.offers]
-    candidates = [(o, value) for o, value in quotes if value is not None]
-    if not candidates:
-        candidates = [(marker.offers[0] if len(marker.offers) == 1 else None, None)]
-    best = None
-    for offer, price in candidates:
-        runes = offer.runes if offer and offer.runes else marker.slots
-        carry = runes[marker.crown] if 0 <= marker.crown < len(runes) else ""
-        bonus = later * profit.carry if carry else 0
-        value = profit.unread if price is None else price
-        choice = Pick(value + bonus, offer, price, carry, bonus)
-        if best is None or (choice.points, value) > (best.points, best.price or 0):
-            best = choice
-    return best
+    priced = any(value is not None for _, value in quotes)
+    if not priced and len(quotes) != 1:
+        quotes.insert(0, (None, None))
+    options = {}
+    for offer, price in quotes:
+        runes = marker.transfers(offer) if mode != EASY else ()
+        if price is None and priced and not runes:
+            continue
+        # An unpriced offer can win on inherited loot alone. Never add a guessed
+        # item value when another offer at this remnant already has a quote.
+        value = price if price is not None else (0 if priced else profit.unread)
+        choice = Pick(value + base, offer, price, monster_loot=base)
+        key = frozenset(runes)
+        if key not in options or choice.points > options[key][0].points:
+            options[key] = choice, runes
+    return sorted(options.values(), key=lambda o: o[0].points, reverse=True)
+
+
+def _rate(mode, profit):
+    if mode == EASY:
+        return 0
+    return profit.juiced_carry if mode == JUICED else profit.carry
+
+
+def _credit(choice, runes, later, rate, active=0):
+    new = tuple(r for r in runes if not active & RUNE_BITS[r])
+    repeated = tuple(r for r in runes if active & RUNE_BITS[r])
+    bonus = later * rate * sum(RUNE_WEIGHT[r] for r in new)
+    return replace(choice, points=choice.points+bonus, carry=" + ".join(new), bonus=bonus,
+                   later=later if new else 0, repeats=repeated)
+
+
+class ProfitChain:
+    """Choose stack and propagation together for a given blast order."""
+
+    def __init__(self, markers, prices, settings):
+        self.rate = _rate(settings.mode, settings.profit)
+        self.options = [_profit_options(m, prices, settings.mode, settings.profit) for m in markers]
+        self.base = [row[0][0] for row in self.options]
+        self.relevant = sum(1 << i for i, row in enumerate(self.options)
+                            if self.rate and any(runes for _, runes in row))
+        self.remnants = sum(1 << i for i, m in enumerate(markers) if m.kind == "Remnant")
+        self.optimize = lru_cache(maxsize=24000)(self._optimize)
+
+    def pattern(self, groups):
+        later = 0
+        order = []
+        for mask in reversed(groups):
+            # Two stones on one blast receive the same number of future targets.
+            if mask & self.relevant:
+                order.extend((i, later) for i in bits(mask & self.relevant))
+            later += (mask & self.remnants).bit_count()
+        return tuple(reversed(order))
+
+    def _optimize(self, order):
+        # For each set of active runes, retain the best stack combination so far.
+        # This lets a second remnant choose a different rune instead of counting
+        # a duplicate Power twice, even if the second Power has the better price.
+        states = {0: (0.0, ())}
+        for i, later in order:
+            updated = {}
+            for active, (score, path) in states.items():
+                for j, (choice, runes) in enumerate(self.options[i]):
+                    mask = active
+                    weight = 0.0
+                    for rune in runes:
+                        if not mask & RUNE_BITS[rune]:
+                            weight += RUNE_WEIGHT[rune]
+                            mask |= RUNE_BITS[rune]
+                    total = score + (choice.points - self.base[i].points) + later * self.rate * weight
+                    if mask not in updated or total > updated[mask][0]:
+                        updated[mask] = total, path + ((i, later, j, active),)
+            states = updated
+        return max(states.values(), key=lambda entry: entry[0])
+
+    def choices(self, steps):
+        choices = {i: self.base[i] for step in steps for i in step.hits}
+        if self.relevant:
+            groups = tuple(sum(1 << i for i in step.hits) for step in steps)
+            for i, later, j, active in self.optimize(self.pattern(groups))[1]:
+                choice, runes = self.options[i][j]
+                choices[i] = _credit(choice, runes, later, self.rate, active)
+        return choices
 
 
 def pick(marker, prices, mode, later=0, profit=Profit()):
     """Score only one choice per remnant. The market quote never includes monster loot."""
-    if mode == PROFIT:
-        return _profit_pick(marker, prices, later, profit)
+    if mode in MONEY_MODES:
+        rate = _rate(mode, profit)
+        return max((_credit(c, runes, later, rate) for c, runes in _profit_options(marker, prices, mode, profit)),
+                   key=lambda c: (c.points, c.price or 0))
     if marker.override is not None:
         return Pick(marker.override, manual=True)
     strict = mode == "Priced items only"
@@ -111,7 +219,7 @@ def pick(marker, prices, mode, later=0, profit=Profit()):
     best = None
     for offer in marker.offers or (None,):
         runes = offer.runes if offer and offer.runes else marker.slots
-        carry = runes[marker.crown] if 0 <= marker.crown < len(runes) else ""
+        carry = "" if mode == "Normal map" else next(iter(marker.transfers(offer)), "")
         ex = offer.value(prices) if offer else None
         points = ex or 0
         if not strict:
@@ -185,13 +293,16 @@ def evaluate_placements(start, markers, settings, prices, centers):
         steps.append(Step(tuple(center), hits))
         seen.update(hits)
         previous = center
+    if settings.mode in MONEY_MODES:
+        choices = ProfitChain(markers, prices, settings).choices(steps)
+        return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()),
+                    sum(markers[i].kind == "Remnant" for i in choices), settings.profit.cost)
     choices, later = {}, 0
     for step in reversed(steps):
         for i in step.hits:
             choices[i] = pick(markers[i], prices, settings.mode, later, settings.profit)
         later += sum(markers[i].kind == "Remnant" for i in step.hits)
-    cost = settings.profit.cost if settings.mode == PROFIT else None
-    return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()), later, cost)
+    return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()), later)
 
 
 def count_bound(start, markers, settings):
@@ -265,14 +376,17 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
     budget, radius, reach = settings.count, settings.radius, settings.reach
     prioritize_count = settings.mode == "Most remnants"
     prioritize_currency = settings.mode == "Most currency"
-    profit_mode = settings.mode == PROFIT
+    profit_mode = settings.mode in MONEY_MODES
+    flags = sum(1 << i for i, m in enumerate(markers) if m.kind == "Flag")
     coins = sum(1 << i for i, m in enumerate(markers) if m.kind in CURRENCY)
     rare = sum(1 << i for i, m in enumerate(markers) if m.kind == "Gold")
     count = rem.bit_count()
-    options = [[pick(m, prices, settings.mode, later, settings.profit)
-                for later in range(count+1)] for m in markers]
+    chain = ProfitChain(markers, prices, settings) if profit_mode else None
+    options = ([[p] for p in chain.base] if chain else
+               [[pick(m, prices, settings.mode, later, settings.profit)
+                 for later in range(count+1)] for m in markers])
     # A zero-value late remnant can still benefit from an earlier gold rune.
-    carry_active = profit_mode and any(row[-1].bonus for row in options)
+    carry_active = chain is not None and bool(chain.relevant)
     valued = [m.pos for i, m in enumerate(markers)
               if not m.avoid and (options[i][-1].points or ((prioritize_count or carry_active) and 1 << i & rem)
                                   or (prioritize_currency and 1 << i & coins))
@@ -309,6 +423,8 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
 
     @lru_cache(maxsize=65000)
     def score(groups):
+        if chain:
+            return chain.optimize(chain.pattern(groups))[0]
         later = 0
         total = 0.0
         for group in reversed(groups):
@@ -325,6 +441,8 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         if profit_mode:
             # The entry cost is the same for every chain on this map.
             return (round(points, 10),)
+        if settings.mode == "Normal map":
+            return ((mask & flags).bit_count(), round(points, 6))
         amount = (mask & rem).bit_count()
         if prioritize_currency:
             return ((mask & coins).bit_count(), (mask & rare).bit_count(), amount, round(points, 6))
@@ -388,7 +506,10 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
                         extra.append(new)
                     seen |= affected
                 seq = groups + tuple(extra)
-                total = fixed_score(seen) if profit_mode and not carry_active else score(seq)
+                if profit_mode:
+                    total = fixed_score(seen) + (score(seq) if carry_active else 0)
+                else:
+                    total = score(seq)
                 previous = buckets[end].get((b, seen))
                 if previous is None or total > previous[0]:
                     buckets[end][b, seen] = (total, seq, path+line)
@@ -434,7 +555,7 @@ def _rounds_safely(start, markers, settings, prices, route):
 def _fit_extra_loot(start, markers, settings, prices, route):
     """Try moving neighboring charges together to fit a missed reward."""
     reach, radius = settings.reach, settings.radius
-    missed = [(pick(m, prices, PROFIT, route.remnants, settings.profit).points, i)
+    missed = [(pick(m, prices, settings.mode, route.remnants, settings.profit).points, i)
               for i, m in enumerate(markers) if i not in route.choices and not m.avoid]
     for potential, i in sorted(missed, reverse=True):
         if not potential or i in route.choices:
@@ -528,7 +649,7 @@ def _extra_currency(start, markers, settings, prices, result):
     """Fit nearby loot without losing a pick or changing the existing remnant order."""
     radius, reach = settings.radius, settings.reach
     count_first = settings.mode == "Most currency"
-    profit_mode = settings.mode == PROFIT
+    profit_mode = settings.mode in MONEY_MODES
     available = {i: pick(m, prices, settings.mode, profit=settings.profit).points
                  for i, m in enumerate(markers) if (profit_mode or m.kind in CURRENCY)
                  and not m.avoid and i not in result.choices}

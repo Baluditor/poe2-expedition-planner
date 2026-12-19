@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .app import Planner
 from .capture import ClientRect
-from .planner import PROFIT, currency_counts, plan
+from .planner import EASY, JUICED, Marker, Settings, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
 from .scout import Survey
@@ -21,7 +21,11 @@ def self_test(root):
         assert Path(tesseract()).parent == ROOT / "ocr"
         assert (ROOT / "planner.ico").is_file()
     app = Planner(root)
-    assert app.mode.get() == PROFIT
+    assert app.mode.get() == app.defaults.mode
+    markers = [Marker((-9, 0), "Gold"), Marker((9, 0), slots=("Power",), crown=0),
+               Marker((19, 0))]
+    assert 0 in plan((0, 0), markers, Settings(1, 10, 1, EASY), {}).choices
+    assert plan((0, 0), markers, Settings(2, 10, 1, JUICED), {}).choices[1].later == 1
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13

@@ -10,10 +10,11 @@ import numpy as np
 from PIL import Image, ImageGrab, ImageTk
 
 from . import updates
-from .planner import PROFIT, KINDS, MODES, Marker, Profit, Settings, count_bound, evaluate_placements, pick, plan
+from .planner import (EASY, JUICED, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
+                      Profit, Settings, count_bound, evaluate_placements, pick, plan)
 from .preferences import Preferences
 from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, currency_text, description,
-                     export_map, export_screenshot, fit, map_image, names, step_text, step_value)
+                     export_map, export_screenshot, fit, map_image, names, rune_note, step_text, step_value)
 from .rewards import ROOT, market_prices, possibilities, read_reward
 from .scout import Survey, file_frames
 from .vision import tesseract
@@ -47,6 +48,12 @@ def check(parent, title, var, command=None):
                           bg=parent["bg"], fg=PAPER, selectcolor=BG,
                           activebackground=parent["bg"], activeforeground=AQUA,
                           font=("Segoe UI", 10), cursor="hand2")
+
+
+def slot_text(marker, choice=None):
+    slots = marker.runes_for(choice.offer if choice else None)
+    return " · ".join(("★ " if str(j+1) in marker.marked else "")+(s or "?")
+                      for j, s in enumerate(slots))
 
 
 class Planner:
@@ -87,8 +94,8 @@ class Planner:
         self.charges.trace_add("write", self.count_set)
         self.radius = tk.StringVar(value="40")
         self.reach = tk.StringVar(value="112")
-        self.mode = tk.StringVar(value=PROFIT)
         self.defaults = Preferences.load()
+        self.mode = tk.StringVar(value=self.defaults.mode)
         self.league = self.defaults.league
         self.profit = self.defaults.profit
         self.prices, self.missing = market_prices(self.league)
@@ -340,7 +347,8 @@ class Planner:
         survey, route = self.survey, self.route
         ids = names(survey.markers)
         self.currency_note.configure(text=currency_text(survey.markers, route))
-        profit_mode = self.mode.get() == PROFIT
+        mode = self.mode.get()
+        profit_mode = mode in MONEY_MODES
         known = sum(bool(m.offers or (m.value_ex if profit_mode else m.override) is not None)
                     for m in survey.markers if m.kind == "Remnant")
         if route and profit_mode:
@@ -352,7 +360,7 @@ class Planner:
             self.summary.config(text=f"{route.remnants} / {len(ids)} remnants", fg=LILAC)
             self.tally.config(text=f"{len(route.steps)} / {self.charges.get()} charges   •   {route.priced_total:.2f} ex priced   •   {route.score:.1f} pts")
         else:
-            self.summary.config(text="Maximize profit" if profit_mode else f"{len(ids)} remnants", fg=LILAC)
+            self.summary.config(text=mode if profit_mode else f"{len(ids)} remnants", fg=LILAC)
             self.tally.config(text=f"{known}/{len(ids)} remnants with rewards or values   •   {len(survey.markers)} markers")
         if len(self.prices) == 1:
             quote_note = "No market quotes yet"
@@ -370,7 +378,7 @@ class Planner:
                 text = step_text(step, survey, route, ids)
                 row = self.rows.insert("", "end", values=(f"{j+1:02d}", text, step_value(step, route)),
                                        tags=("on" if step.hits else "off",))
-                self.targets[row] = next((i for i in step.hits if i in ids), step.hits[0] if step.hits else None)
+                self.targets[row] = max(step.hits, key=lambda i: (i in ids, route.choices[i].bonus), default=None)
         elif self.tab == "Markers":
             order = list(ids) + [i for i in range(len(survey.markers)) if i not in ids]
             for i in order:
@@ -379,7 +387,7 @@ class Planner:
                 p = route.choices[i] if chosen else pick(marker, self.prices, self.mode.get(), profit=self.profit)
                 text = description(i, marker, p, ids)
                 if i in ids:
-                    text = text.split("   ", 1)[-1]
+                    text = text.removeprefix(ids[i]).strip()
                 if marker.avoid:
                     value = "Avoid"
                 elif profit_mode:
@@ -399,10 +407,16 @@ class Planner:
             unquoted = sum(o.value(self.prices) is None for m in survey.markers
                            if m.value_ex is None and not m.avoid for o in m.offers)
             note = f"{unread} unread remnants   •   {unquoted} unpriced offers\n" if survey.markers else ""
-            note += ("~ includes estimates. Double-click a marker to set its value. "
-                     "Check chest and rune estimates in Profit & prices.")
-            if not route and self.defaults.auto_prices:
-                note += " Calculate checks poe.ninja for reward prices."
+            if mode == EASY:
+                note += "Prioritize chests and sellable stacks. No rune carry. Save Liquid Verisium."
+            elif mode == JUICED:
+                note += ("★ shows the rune and number of later remnants. Double-click a remnant to fix gold slots."
+                         if route else "Scout Power and Opulent first. Capture the gold borders without a tooltip.")
+            else:
+                note += "Try Easy chests with propagation off, or Juiced remnants for monster loot."
+            note += "\n~ includes estimates. Adjust in Profit & prices."
+        elif mode == "Normal map":
+            note = "Runic monster flags come first for tablets and logbooks. Right-click the map to add missing flags."
         elif route:
             note = ("Small rings mark currency. Mint means covered, orange means skipped. Stars mark rare chests. "
                     "Click a number to inspect a step. Drag it to move the charge.")
@@ -418,32 +432,35 @@ class Planner:
                 step_label = step_text(step, self.survey, self.route, names(self.survey.markers))
                 self.tell(f"Charge {self.focus+1} of {len(self.route.steps)}    •    " + step_label, GOLD)
                 if len(step.hits) > 1:
+                    self.highlight = self.targets[selected[0]]
                     self.detail.configure(text=f"Charge {self.focus+1} covers\n" + step_label.replace("  +  ", "\n"))
                     self.draw()
                     return
             self.highlight = self.targets[selected[0]]
             if self.highlight is not None:
                 m = self.survey.markers[self.highlight]
-                slots = " · ".join(("★ " if j == m.crown else "")+(s or "?") for j,s in enumerate(m.slots))
+                choice = self.route.choices.get(self.highlight) if self.route else None
+                slots = slot_text(m, choice)
                 text = f"{m.source}   {slots}\n" if slots else ""
                 if m.offers:
-                    choice = self.route.choices.get(self.highlight) if self.route else None
                     if choice and choice.offer:
                         text += ("Unpriced " if choice.price is None and not choice.manual else "Take ") + choice.offer.label
                         if choice.price is not None:
                             text += f"   {choice.price:.2f} ex"
-                        if choice.carry:
-                            text += "   ★ " + choice.carry
-                        if choice.bonus:
-                            text += f"\nGold rune adds ~{choice.bonus:.2f} ex on later remnants."
-                        if len(m.offers) > 1:
-                            text += f"\nDouble-click to compare all {len(m.offers)} offers."
                     else:
-                        text += "   /   ".join(o.label for o in m.offers)
+                        text += "   /   ".join(o.label for o in m.offers[:2])
+                        if len(m.offers) > 2:
+                            text += f"  ·  Edit to see all {len(m.offers)} offers."
                 elif m.slots:
                     text += f"{len(possibilities(m.slots))} potential recipes. Open the list to verify."
                 else:
                     text += KINDS[m.kind] + ". Double-click to edit."
+                if choice and m.kind == "Remnant":
+                    tip = rune_note(m, choice, self.mode.get())
+                    if tip:
+                        text += "\n" + tip
+                    elif choice.bonus:
+                        text += f"\n★ {choice.carry} → {choice.later} later remnants (+~{choice.bonus:.2f} ex)."
                 self.detail.configure(text=text)
             else:
                 self.detail.configure(text="This link keeps the next marker within placement range.")
@@ -699,7 +716,12 @@ class Planner:
         window.title(title)
         window.transient(self.root)
         window.grab_set()
-        window.geometry(f"+{self.root.winfo_rootx()+100}+{self.root.winfo_rooty()+100}")
+        def place():
+            if window.winfo_exists():
+                x = min(self.root.winfo_rootx()+70, window.winfo_screenwidth()-window.winfo_reqwidth()-20)
+                y = min(self.root.winfo_rooty()+45, window.winfo_screenheight()-window.winfo_reqheight()-82)
+                window.geometry(f"+{max(0,x)}+{max(0,y)}")
+        window.after_idle(place)
         return window
 
     def edit_selection(self):
@@ -709,16 +731,50 @@ class Planner:
         m = self.survey.markers[i]
         win = self.dialog("Edit marker")
         label(win, KINDS[m.kind], LILAC, 15, True).pack(anchor="w")
-        label(win, "   ".join(("★ " if j==m.crown else "")+(s or "?") for j,s in enumerate(m.slots)),
-              MUTED, wraplength=525, justify="left").pack(anchor="w", pady=5)
         offers = list(m.offers)
         choice = self.route.choices.get(i) if self.route else None
-        for o in offers:
-            val = o.value(self.prices)
-            selected = choice is not None and choice.offer == o
-            price = "Unpriced" if val is None else f"{val:.2f} ex"
-            label(win, f"{o.label}    {price}" + ("    Pick" if selected else ""),
-                  AQUA if selected else PAPER).pack(anchor="w")
+        borders = []
+        if m.kind == "Remnant":
+            label(win, slot_text(m, choice) or "No rune strip read yet", MUTED,
+                  wraplength=525, justify="left").pack(anchor="w", pady=5)
+            label(win, "Gold borders   ·   Select up to two slot numbers or known runes.", GOLD).pack(anchor="w")
+            controls = tk.Frame(win, bg=PANEL)
+            controls.pack(anchor="w", pady=5)
+            def border_name(value):
+                return "Slot " + value if value.isdecimal() else value
+            for value in (m.marked + ("None", "None"))[:2]:
+                box = ttk.Combobox(controls, width=12, state="readonly",
+                                   values=["None", *[f"Slot {j}" for j in range(1,11)], *RUNE_WEIGHT])
+                box.set(border_name(value))
+                box.pack(side="left", padx=(0, 6))
+                borders.append(box)
+            def restore():
+                for box, j in zip(borders, (m.crown, m.second_crown)):
+                    box.set(f"Slot {j+1}" if j >= 0 else "None")
+            button(controls, "Use scan", restore).pack(side="left")
+            if choice:
+                tip = rune_note(m, choice, self.mode.get())
+                if tip:
+                    label(win, tip, AQUA, wraplength=490, justify="left").pack(anchor="w", pady=(1, 4))
+        if offers:
+            table = tk.Frame(win, bg=PANEL)
+            table.pack(fill="x", pady=3)
+            listing = tk.Listbox(table, bg=BG, fg=PAPER, height=min(len(offers), 5), width=54,
+                                 borderwidth=0, font=("Segoe UI", 10), selectbackground=BUTTON)
+            scroll = ttk.Scrollbar(table, orient="vertical", command=listing.yview)
+            listing.configure(yscrollcommand=scroll.set)
+            scroll.pack(side="right", fill="y")
+            listing.pack(side="left", fill="x", expand=True)
+            for o in offers:
+                val = o.value(self.prices)
+                selected = choice is not None and choice.offer == o
+                price = "Unpriced" if val is None else f"{val:.2f} ex"
+                transfer = " + ".join(m.transfers(o)) if self.mode.get() in (PROFIT, JUICED) else ""
+                listing.insert("end", ("✓ " if selected else "  ") + f"{o.label}    {price}"
+                               + (f"   ★ {transfer}" if transfer else ""))
+                if selected:
+                    listing.itemconfigure("end", fg=AQUA)
+                    listing.see("end")
         attach = None
         if self.survey.unmatched and m.kind == "Remnant":
             label(win, "Attach a reward list", MUTED).pack(anchor="w", pady=(8, 2))
@@ -730,7 +786,7 @@ class Planner:
         if m.kind == "Remnant":
             label(win, "Replace choices with one reward, e.g. 2x Chaos Orb", MUTED).pack(anchor="w", pady=(10,3))
             entry(win, custom, 44).pack(anchor="w", ipady=4)
-        profit_mode = self.mode.get() == PROFIT
+        profit_mode = self.mode.get() in MONEY_MODES
         value = m.value_ex if profit_mode else m.override
         prompt = ("Total value in ex, including any rune bonus. Blank uses automatic pricing."
                   if profit_mode else "Fixed score in points. Leave blank for automatic scoring.")
@@ -739,9 +795,13 @@ class Planner:
         entry(win, amount, 20).pack(anchor="w", ipady=4)
         avoid = tk.BooleanVar(value=m.avoid)
         check(win, "Avoid this marker, including overlapping circles", avoid).pack(anchor="w", pady=8)
-        def finish(remove=False):
+        def finish(remove=False, reset=False):
             if remove:
                 del self.survey.markers[i]
+            elif reset:
+                self.survey.markers[i] = Marker(m.pos, avoid=m.avoid)
+                self.survey._previous_panel = b""
+                self.survey._last_offers = ()
             else:
                 try:
                     value = float(amount.get().replace(",", ".")) if amount.get().strip() else None
@@ -763,6 +823,11 @@ class Planner:
                     m.value_ex = value
                 else:
                     m.override = value
+                if borders:
+                    selected = tuple(dict.fromkeys(box.get().removeprefix("Slot ") for box in borders
+                                                    if box.get() != "None"))
+                    detected = tuple(str(j+1) for j in (m.crown, m.second_crown) if j >= 0)
+                    m.frames = None if selected == detected else selected
                 m.avoid = avoid.get()
             self.survey.last_bar = None
             win.destroy()
@@ -770,6 +835,8 @@ class Planner:
             self.invalidate()
             self.refresh()
         button(win, "Remove", lambda: finish(True)).pack(side="left")
+        if m.kind == "Remnant":
+            button(win, "Clear after reroll", lambda: finish(reset=True)).pack(side="left", padx=6)
         button(win, "Apply", finish, AQUA).pack(side="right")
 
     def set_busy(self, task=""):
@@ -967,7 +1034,7 @@ class Planner:
                 if not self.route.steps:
                     self.tell("No scoring target in reach. Check the settings, exclusions and reward values.", GOLD)
                 else:
-                    if self.mode.get() == PROFIT:
+                    if self.mode.get() in MONEY_MODES:
                         if kept:
                             result = "Kept your previous route. It has a higher estimated profit."
                         elif not self.route.priced_total:
@@ -1012,14 +1079,14 @@ class Planner:
         elif not s.start:
             self.tell("I couldn't identify the detonator. Right-click its position and choose Set detonator here.", GOLD)
         else:
-            refresh = (settings.mode == PROFIT and self.defaults.auto_prices
+            refresh = (settings.mode in MONEY_MODES and self.defaults.auto_prices
                        and any(m.offers and not m.avoid and m.value_ex is None for m in s.markers))
             league = self.league
             quotes = (self.prices, self.missing)
             self.tell("Checking poe.ninja and comparing routes…" if refresh else "Comparing routes and rewards…", AQUA)
 
             def solve():
-                current = market_prices(league, refresh=refresh) if settings.mode == PROFIT else quotes
+                current = market_prices(league, refresh=refresh) if settings.mode in MONEY_MODES else quotes
                 route = plan(s.start, s.markers, settings, current[0])
                 bound = count_bound(s.start, s.markers, settings) if settings.mode == "Most remnants" else None
                 return route, bound, current
@@ -1035,28 +1102,33 @@ class Planner:
         league = tk.StringVar(value=self.league)
         entry(win, league, 42).pack(ipady=4, anchor="w")
         auto = tk.BooleanVar(value=self.defaults.auto_prices)
-        check(win, "Check prices when calculating Max profit", auto).pack(anchor="w", pady=(6, 0))
-        label(win, "Only the league and category go to poe.ninja. Prices refresh\n"
-              "hourly. Offline quotes expire after a day.", MUTED, justify="left").pack(anchor="w")
+        check(win, "Refresh quotes for all three profit modes", auto).pack(anchor="w", pady=(6, 0))
+        label(win, "Only league and category go to poe.ninja. Quotes refresh hourly and expire after a day.",
+              MUTED, justify="left").pack(anchor="w")
         label(win, "Estimates in Exalted Orbs", LILAC, 14, True).pack(anchor="w", pady=(14, 4))
-        label(win, "These starting values are guesses. Use your own averages.\n"
-              "Set a value to zero to ignore it.", MUTED, justify="left").pack(anchor="w", pady=(0, 7))
+        label(win, "Use your own averages. Set an estimate to zero to ignore it.",
+              MUTED).pack(anchor="w", pady=(0, 7))
+        grid = tk.Frame(win, bg=PANEL)
+        grid.pack(fill="x")
         fields = {}
         for field, title in [("regular", "Regular currency chest"), ("rare", "Rare currency chest"),
                              ("unread", "Remnant with no priced offers"), ("mystery", "Mystery chest"),
-                             ("monster", "Runic monster flag"), ("carry", "Gold rune per later remnant"),
+                             ("monster", "Runic monster flag"), ("carry", "Max profit · Power per later remnant"),
+                             ("juiced_base", "Juiced · monster loot per remnant"),
+                             ("juiced_carry", "Juiced · Power per later remnant"),
                              ("cost", "Total cost of one Expedition")]:
-            row = tk.Frame(win, bg=PANEL)
-            row.pack(fill="x", pady=2)
-            label(row, title).pack(side="left")
+            col, row = divmod(len(fields), 5)
+            label(grid, title).grid(row=row, column=col*2, sticky="w", padx=(22*col,8))
             fields[field] = tk.StringVar(value=f"{getattr(self.profit, field):g}")
-            entry(row, fields[field], 12).pack(side="right", ipady=3)
-        label(win, "Save applies these settings to this map and future runs.", MUTED).pack(anchor="w", pady=10)
+            entry(grid, fields[field], 9).grid(row=row, column=col*2+1, pady=3, ipady=3)
+        label(win, "Opulent uses 95% of Power. Other valued runes use 60%.\n"
+              f"Save also makes {self.mode.get()} your starting mode.", MUTED,
+              justify="left").pack(anchor="w", pady=7)
 
         def update(refresh=False):
             try:
                 profit = Profit(**{k: float(v.get().replace(",", ".")) for k, v in fields.items()})
-                defaults = Preferences(league.get().strip(), auto.get(), profit)
+                defaults = Preferences(league.get().strip(), auto.get(), profit, self.mode.get())
                 defaults.save()
             except ValueError:
                 messagebox.showerror("Profit and prices", "Check the league and enter nonnegative amounts in ex.", parent=win)
@@ -1072,7 +1144,7 @@ class Planner:
                 self.tell("Checking poe.ninja prices…")
                 self.worker("Pricing", lambda: market_prices(defaults.league, refresh=True))
             else:
-                self.tell("Settings saved. Calculate again in Max profit to compare routes.")
+                self.tell("Settings saved. Calculate again to compare routes.")
         actions = tk.Frame(win, bg=PANEL)
         actions.pack(fill="x")
         button(actions, "Cancel", win.destroy).pack(side="left")
@@ -1087,7 +1159,7 @@ class Planner:
         self.focus = None
         self.view = self.highlight = self.ruler = self.route = self.drag = None
         if not keep_count:
-            self.mode.set(PROFIT)
+            self.mode.set(self.defaults.mode)
             self.profit = self.defaults.profit
             self.charges.set(str(Settings().count))
             self.read_count = True
@@ -1169,11 +1241,14 @@ class Planner:
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
-            "Max profit compares the best quoted stack at each remnant plus estimated loot. "
-            "Use Profit & prices to set chest values, gold rune estimates and your cost per run. "
-            "A ~ marks an estimate. Double-click to enter a fixed total in ex.\n\n"
-            "Most remnants and Most currency prioritize counts. Priced items only skips estimates. "
-            "Remnant value and Normal map use the older point scores.\n\n"
+            "Easy chests assumes you disabled runic propagation. Take valuable stacks and glowing chests. "
+            "Normal map prioritizes runic flags. Right-click to add them.\n\n"
+            "Juiced remnants values monster loot. Scout gold borders before opening the tooltip. "
+            "Double-click a remnant to correct either border. ★ Power → 4 means four later remnants benefit. "
+            "Duplicates add nothing. Check valuable stacks before rerolling. Lucky maps and minimum "
+            "rune counts on every remnant improve rerolls. Use Clear after reroll, then rescan.\n\n"
+            "Max profit uses lower rune estimates. Set your own values in Profit & prices. "
+            "A ~ marks an estimate. A fixed total overrides all estimates for that marker.\n\n"
             + ("English OCR is available." if tesseract() else "The OCR files are missing. Run setup again to restore them.")
             + "\nThis tool is independent of Grinding Gear Games.")
 

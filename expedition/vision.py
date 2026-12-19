@@ -41,6 +41,7 @@ class Bar:
     y: int
     slots: tuple[str, ...]
     crown: int = -1
+    second_crown: int = -1
 
     @property
     def selected(self):
@@ -177,6 +178,13 @@ def _glyph(tile):
     return None
 
 
+def _gold_frame(tile):
+    # Only the crest above the socket matters. An Opulent glyph is gold too.
+    b, g, r = cv.split(tile[:12, 10:-10])
+    warm = (cv.subtract(r, b) > 31) & (r > 108) & (g > 80)
+    return int(warm.sum()) if warm[:10, 14:34].sum() >= 56 else 0
+
+
 def rune_bars(frame):
     """Find the recipe button, then read sockets to its left at fixed UI spacing."""
     template = cv.resize(FEATURES["book"], (30, 30))
@@ -194,11 +202,13 @@ def rune_bars(frame):
             if glyph is None:
                 break
             slots.append(glyph)
-            b, g, r = cv.split(tile[:12, 10:-10])
-            gold.append(int(((cv.subtract(r, b) > 55) & (r > 125) & (g > 90)).sum()))
+            gold.append(_gold_frame(tile))
         if len(slots) >= 2 and any(slots):
-            crown = len(slots) - 1 - int(np.argmax(gold)) if max(gold) > 32 else -1
-            result.append(Bar(x-2-38*(len(slots)+1), y, tuple(reversed(slots)), crown))
+            crests = [i for i, strength in enumerate(reversed(gold)) if strength >= 110]
+            if len(crests) > 2:
+                crests = []
+            first, second = (crests + [-1, -1])[:2]
+            result.append(Bar(x-2-38*(len(slots)+1), y, tuple(reversed(slots)), first, second))
     return result
 
 

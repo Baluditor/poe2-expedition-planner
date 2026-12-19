@@ -6,7 +6,7 @@ import cv2 as cv
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .planner import CURRENCY, KINDS, currency_counts
+from .planner import CURRENCY, EASY, JUICED, KINDS, currency_counts
 
 
 BG = "#10171f"
@@ -40,6 +40,8 @@ def description(index, marker, choice, ids):
     if marker.kind != "Remnant":
         return KINDS[marker.kind]
     label = ids[index]
+    if choice and choice.carry and choice.later:
+        label += f"  ★ {choice.carry} → {choice.later}"
     if choice and choice.offer:
         return f"{label}   {choice.offer.label}"
     if choice and choice.manual:
@@ -50,9 +52,35 @@ def description(index, marker, choice, ids):
 
 
 def step_text(step, survey, route, ids):
-    hits = sorted(step.hits, key=lambda i: i not in ids)
+    hits = sorted(step.hits, key=lambda i: (i not in ids, -route.choices[i].bonus))
     return "  +  ".join(description(i, survey.markers[i], route.choices[i], ids)
                        for i in hits) or "Link"
+
+
+def rune_note(marker, choice, mode):
+    """Explain a specific, confirmed choice without assigning a value to a reroll."""
+    if mode == EASY:
+        return "Take the best stack. Save Liquid Verisium."
+    if mode != JUICED or choice.manual:
+        return ""
+    slots = marker.runes_for(choice.offer)
+    if choice.carry and choice.later:
+        return f"★ {choice.carry} reaches {choice.later} later remnants (+~{choice.bonus:.2f} ex)."
+    if max(len(slots), len(marker.slots)) >= 8:
+        return "Check all high-tier recipes before rerolling."
+    if "Opulent" in slots:
+        return "Opulent helps this remnant. No extra carry here."
+    if not marker.marked:
+        return "Check the gold borders with the tooltip closed."
+    if choice.offer and choice.offer.name in ("Greater Chaos Orb", "Greater Exalted Orb", "Divine Orb"):
+        return "Keep this currency stack. Check its market value."
+    if choice.repeats:
+        return "Already active. A repeat adds no extra bonus."
+    if choice.carry:
+        return "No later remnants to benefit from this rune."
+    if not marker.offers or choice.price is None:
+        return "Check the reward list before spending Liquid Verisium."
+    return "No useful carry. Consider a reroll only if the reward is cheap."
 
 
 def step_value(step, route):
@@ -224,7 +252,12 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
             options = [(x+dx, y+dy) for dx, dy in ((0,-23), (0,23), (25,0), (-25,0))]
             label = max(options, key=lambda p: min((math.dist(p,q) for q in occupied if q != (x,y)), default=0))
             occupied.append(label)
-            tag(label, ids[i], color)
+            choice = selected.get(i)
+            caption = ids[i]
+            if labels and choice and choice.bonus:
+                caption += " " + choice.carry
+                color = yellow
+            tag(label, caption, color)
     if start and (focus is None or focus == 0):
         x, y = start
         ring(x, y, 18, ink, None if photo else BG, 6)

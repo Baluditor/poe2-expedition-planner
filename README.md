@@ -25,17 +25,38 @@ Click **Try a 13-remnant route** to practice without opening the game.
 2. Capture a screenshot with **Win+Shift+S** and paste it into the planner with **Ctrl+V**. Paste overlapping views at the same map zoom before calculating. Include at least three matching icons in each pair. You can also import screenshots or a video with **Add screenshots / clip**.
 3. Check the gold start marker and charge count. Right-click the correct spot if a marker is missing. **Reach** and **Radius** are estimates. Use **Measure** to match them to the placement preview in your game.
 4. Capture each remnant’s reward list when you can. A map icon alone can’t reveal the item choices. Double-click a marker to fix a reading or enter a value.
-5. Keep **Max profit** selected. In **Profit & prices**, check your league, adjust loot estimates and enter your cost per run. Click **Save**, then **Calculate best route**. Follow the arrows from **START**. Check each blast circle and the terrain in the game.
+5. Choose a strategy in the top-left dropdown. In **Profit & prices**, check your league, adjust loot estimates and enter your run cost. Click **Save**, then **Calculate best route**. Follow the arrows from **START**. Check each blast circle and the terrain in the game.
 
 Press **F11** for a larger map. Click a number to inspect a step. Drag a charge to move it. **Ctrl+Z** undoes a move. Choose **Map menu → Export placements on screenshot** for one PNG.
 
-## How Max profit chooses a route
+## Pick a strategy
+
+| Your setup | Select | What the route values |
+| --- | --- | --- |
+| Double or Nothing set to **Will not add Runic Modifiers** | Easy chests | Currency chests and sellable stacks. Rune transfer adds nothing. |
+| A build that can clear heavily modified waves | Juiced remnants | Monster loot from each remnant and strong runes early in the chain, alongside item prices. |
+| A mix of chests and remnants | Max profit | Item prices and chest estimates with a smaller allowance for inherited runes. |
+| A short encounter on a regular map | Normal map | Runic monster flags first. Right-click to add missing flags. This mode uses points. |
+
+These strategies follow [Palsteron's Expedition guide](https://www.youtube.com/watch?v=LWTuJyAirXg). See [the hard run](https://www.youtube.com/watch?v=LWTuJyAirXg&t=855s), [the easier setup](https://www.youtube.com/watch?v=LWTuJyAirXg&t=1226s) and [the normal map](https://www.youtube.com/watch?v=LWTuJyAirXg&t=1613s).
+
+## Read gold borders
+
+Stand by the remnant and move your cursor away from its rune strip before capturing. A tooltip can hide a gold border. Capture the reward list too. A single blast can pick up multiple remnants, but a rune only benefits later blasts.
+
+The planner reads up to two marked slots. Double-click a remnant to correct them by slot number, counting from the left, or specify the rune names directly. Use **None** to clear a slot or **Use scan** to restore the scan. A gold Opulent icon needs a gold border to carry. [Duplicate runes do not stack](https://poe.gnejs.app/poe2/expedition/runes).
+
+**★ Power → 4** means Power reaches four later remnants. Turn on **Labels** to see those runes on the map. Click a step or check **Markers** for the selected offer. On a reroll, use **Clear after reroll** on that remnant, then capture its new strip and list. The button clears that marker's old rewards, manual values and borders. It never uses Liquid Verisium in the game.
+
+For easy runs, save your Liquid Verisium. On hard runs, check valuable stacks and long recipes before rerolling. [Lucky or minimum-rune maps](https://www.youtube.com/watch?v=LWTuJyAirXg&t=1827s) are better candidates. Check that the minimum applies to every remnant.
+
+## How the planner estimates profit
 
 The planner compares routes by **quoted rewards + estimated loot − cost per run**. A route with fewer remnants can win. The entry cost changes the net profit by the same amount on every route, so it only comes off once. A negative result means the modeled loot falls short of that cost.
 
 - **Quoted rewards** use the stack size times the league price. The planner chooses one offer per remnant and counts each marker on its first hit. A stack of three orbs at 5 ex each beats a single 12 ex item. The planner never adds both.
-- **Estimated loot** covers currency chests, unpriced remnants, manual values and the extra monster drops you expect from gold-bordered runes. A gold rune adds your estimate for each remnant on a later blast. It adds nothing for a second remnant on the same blast. See the [Grand Expedition guide](https://mobalytics.gg/poe-2/profile/lolcohol/guides/grand-expeditions-and-logbooks) for rune transfer mechanics.
-- **Unpriced offers** appear in the sidebar. When a remnant has a quoted offer, the planner compares the quoted options. If none have a price, it uses one fallback for the whole remnant. Double-click a marker to supply its total in ex, including any rune bonus. Clear that field to restore automatic pricing.
+- **Estimated loot** includes chests, monster drops and manual values. The planner uses Power as the reference for each later remnant. Opulent gets 95% of that estimate. Oath, Bond, Death, Soul and Time each get 60%. Other runes get no bonus. These ratios are estimates for comparing routes. Choose your own ex values in **Profit & prices**.
+- **Unpriced offers** get a single fallback per remnant if all quotes are missing. Where another reward has a quote, an unpriced offer can win on inherited loot alone. Entering a fixed total replaces all pricing and rune estimates for that marker.
 
 The starting estimates are guesses. Change them in **Profit & prices** to match your runs. A **~** in the route means a step includes an estimate.
 
@@ -44,7 +65,9 @@ The starting estimates are guesses. Change them in **Profit & prices** to match 
 | Regular currency or mystery chest | 0.5 ex |
 | Rare currency chest | 3 ex |
 | Remnant with no priced offers | 1 ex |
-| Gold rune per later remnant | 0.1 ex |
+| Max profit, Power per later remnant | 0.1 ex |
+| Juiced remnants, monster loot per remnant | 3 ex |
+| Juiced remnants, Power per later remnant | 1 ex |
 | Runic monster flag or entry cost | 0 ex |
 
 The search compares possible placements within your charge budget. It keeps a limited set of promising routes and checks whether shifting neighboring charges can collect extra loot. When you recalculate, it also compares your current placements at the same prices. It cannot guarantee the best possible route, predict random drops or detect every wall.
@@ -52,7 +75,7 @@ The search compares possible placements within your charge budget. It keeps a li
 ## Read the map
 
 - The currency row shows covered chests out of all the chests found. Mint rings show hits, orange rings show misses and stars mark rare chests. A small **c** marks a regular chest under a charge number.
-- New maps start in **Max profit**. Older saves keep their original mode. Switch the dropdown to **Max profit** and calculate again. Old point overrides have no effect on profit.
+- New maps start in **Max profit** until you save your preferred mode in **Profit & prices**. Saved maps keep their original mode. Old point overrides have no effect on profit.
 - **Most remnants** prioritizes remnant count. **Most currency** prioritizes total chests and favors rare chests on ties. **Remnant value** and **Normal map** use point scores. **Priced items only** ignores unpriced rewards unless you give them a fixed score.
 - Stand near a remnant to show its runes. Capture its English reward list to compare offers. Double-click a marker to review or correct it. **Map menu → Rescan currency** checks a saved screenshot again.
 
@@ -62,7 +85,7 @@ The search compares possible placements within your charge budget. It keeps a li
 
 Screenshots and OCR stay on your computer. Update checks fetch public files from GitHub without uploading maps, settings or results. **Save map with screenshot** includes those pixels in the saved file. **Save map data only** omits them. Both save the route settings and marker values.
 
-By default, **Max profit** checks [poe.ninja](https://poe.ninja/) when you calculate a route with reward offers. The request includes the league and item category. The planner reuses quotes for an hour. If a refresh fails, it can use saved quotes for up to 24 hours. Turn off automatic checks in **Profit & prices** to use cached quotes and estimates offline.
+By default, all three profit modes check [poe.ninja](https://poe.ninja/) when you calculate a route with reward offers. The request includes the league and item category. The planner reuses quotes for an hour. If a refresh fails, it can use saved quotes for up to 24 hours. Turn off automatic checks in **Profit & prices** to use cached quotes and estimates offline.
 
 ## Development
 

@@ -11,7 +11,7 @@ import cv2 as cv
 import numpy as np
 
 from .mosaic import map_bounds, map_piece, stitch
-from .planner import CURRENCY, KINDS, Marker, Profit, Settings
+from .planner import CURRENCY, KINDS, RUNE_WEIGHT, Marker, Profit, Settings
 from .rewards import Reward
 from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, rune_bars
 
@@ -228,8 +228,8 @@ class Survey:
                         m.offers, m.source = bar.selected, "Runes"
                     if not m.slots or sum(map(bool, bar.slots)) >= sum(map(bool, m.slots)):
                         m.slots = bar.slots
-                    if bar.crown >= 0:
-                        m.crown = bar.crown
+                    if bar.crown >= 0 and (m.second_crown < 0 or bar.second_crown >= 0):
+                        m.crown, m.second_crown = bar.crown, bar.second_crown
                 candidates.append((math.hypot(x-w/2, y-700), index, bar.selected))
         if offers:
             if native_crop:
@@ -304,8 +304,14 @@ class Survey:
         for row in data["markers"]:
             row["pos"], row["slots"] = point(row["pos"]), glyphs(row["slots"])
             row["offers"] = rewards(row["offers"])
-            if row["kind"] not in KINDS or type(row["crown"]) is not int or not -1 <= row["crown"] < 10:
+            if row["kind"] not in KINDS or any(type(j) is not int or not -1 <= j < 10
+                                               for j in (row["crown"], row.get("second_crown", -1))):
                 raise ValueError("Unknown marker or invalid gold border.")
+            if row.get("frames") is not None:
+                frames = row["frames"] = glyphs(row["frames"])
+                if len(frames) > 2 or any(x not in RUNE_WEIGHT and x not in {str(k) for k in range(1,11)}
+                                          for x in frames):
+                    raise ValueError("Invalid gold slot selection.")
             if row.get("override") is not None and not 0 <= row["override"] <= 1e9:
                 raise ValueError("Invalid marker score.")
             if row.get("value_ex") is not None and (type(row["value_ex"]) not in (int, float)

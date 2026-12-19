@@ -11,13 +11,13 @@ from unittest.mock import Mock, patch
 import cv2 as cv
 import numpy as np
 
-from expedition.planner import (PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
+from expedition.planner import (EASY, JUICED, PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
                                 count_bound, currency_counts, evaluate_placements, pick, plan)
 from expedition.preferences import Preferences
-from expedition.render import View, currency_text, export_screenshot, fit, map_image, names, step_value
+from expedition.render import View, currency_text, export_screenshot, fit, map_image, names, rune_note, step_text, step_value
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, nearest, translation
-from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons
+from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, rune_bars
 
 
 def example_frame(survey):
@@ -166,6 +166,103 @@ class RoutingTests(unittest.TestCase):
             settings = Settings(1, 10, 5)
             self.assertEqual(plan((0, 0), markers, settings, {}).steps, ())
             self.assertEqual(count_bound((0, 0), markers, settings), 0)
+
+
+class GuideTests(unittest.TestCase):
+    def test_strategy_changes_route(self):
+        markers = [Marker((-9, 0), "Gold"), Marker((-19, 0), "Gold"),
+                   Marker((9, 0), slots=("Power",), crown=0), Marker((19, 0))]
+        st = Settings(2, 10, 1, EASY, Profit(unread=1, rare=3, juiced_base=3, juiced_carry=1))
+        easy = plan((0, 0), markers, st, {})
+        self.assertEqual((set(easy.choices), easy.net_profit), ({0, 1}, 6))
+        st = replace(st, mode=JUICED)
+        hard = plan((0, 0), markers, st, {})
+        self.assertEqual((set(hard.choices), hard.net_profit), ({2, 3}, 9))
+        self.assertEqual(hard, evaluate_placements((0, 0), markers, st, {}, hard.centers))
+        self.assertIn("Power → 1", step_text(hard.steps[0], Survey(markers), hard, names(markers)))
+
+    def test_power_and_opulent_before_other_runes(self):
+        markers = [Marker((0, 8), slots=("Oath",), crown=0),
+                   Marker((8, 0), slots=("Opulent",), crown=0),
+                   Marker((-8, 0), slots=("Power",), crown=0)]
+        result = plan((0, 0), markers, Settings(3, 18, 1, JUICED), {})
+        self.assertEqual([step.hits for step in result.steps], [(2,), (1,), (0,)])
+
+    def test_two_transfers_and_no_same_blast_bonus(self):
+        markers = [Marker((9, 0), slots=("Power","Opulent"), crown=0, second_crown=1),
+                   Marker((10, 0)), Marker((18, 0)), Marker((27, 0))]
+        route = evaluate_placements((0, 0), markers, Settings(3,10,2,JUICED), {}, [(9,0),(18,0),(27,0)])
+        self.assertEqual(route.choices[0].carry, "Power + Opulent")
+        self.assertEqual(route.choices[0].later, 2)
+        self.assertAlmostEqual(route.choices[0].bonus, 3.9)
+        self.assertAlmostEqual(route.net_profit, sum(p.points for p in route.choices.values()))
+
+    def test_duplicate_changes_reward_choice(self):
+        offers = (Reward("A", 1, ("Power",)), Reward("B", 1, ("Soul",)))
+        markers = [Marker((9, 0), slots=("Power",), crown=0), Marker((18, 0), crown=0, offers=offers),
+                   Marker((27, 0)), Marker((36, 0))]
+        settings = Settings(4,10,1,JUICED)
+        prices = {"a": 5, "b": 4}
+        route = plan((0,0), markers, settings, prices)
+        self.assertEqual(route.choices[1].offer, offers[1])
+        self.assertAlmostEqual(route.choices[1].bonus, 1.2)
+        prices["a"] = 25
+        route = plan((0,0), markers, settings, prices)
+        self.assertEqual(route.choices[1].offer, offers[0])
+        self.assertEqual(route.choices[1].bonus, 0)
+        self.assertEqual(route.choices[1].repeats, ("Power",))
+        self.assertEqual(route.priced_total, 25)
+
+    def test_unmarked_opulent_and_blue_modifiers_give_no_carry(self):
+        m = Marker((10,0), slots=("Prismatic","Opulent"), crown=0)
+        self.assertEqual(pick(m, {}, JUICED, 10).bonus, 0)
+        m.crown = 1
+        self.assertGreater(pick(m, {}, JUICED, 10).bonus, 0)
+        self.assertEqual(pick(m, {}, EASY, 10).bonus, 0)
+        self.assertEqual(pick(m, {}, "Normal map", 10).carry, "")
+        m.value_ex = 2
+        self.assertEqual(pick(m, {}, JUICED, 10).points, 2)
+
+    def test_easy_uses_best_stack_and_skips_reroll_advice(self):
+        m = Marker((9,0), crown=0, offers=(Reward("Chaos Orb", 3, ("Fire",)),
+                                           Reward("B", 1, ("Power",))))
+        p = pick(m, {"chaosorb": 2, "b": 5}, EASY, 12)
+        self.assertEqual((p.price, p.points, p.carry), (6, 6, ""))
+        self.assertIn("Save Liquid Verisium", rune_note(m, p, EASY))
+
+    def test_normal_map_flag_wins_over_distant_reward(self):
+        m = [Marker((8,0), "Flag"), Marker((-8,0), offers=(Reward("A"),))]
+        self.assertEqual(set(plan((0,0), m, Settings(1,10,1,"Normal map"), {"a": 800}).choices), {0})
+
+    def test_gold_frames_are_separate_from_glyph_color(self):
+        frame = np.zeros((180, 400, 3), np.uint8)
+        # A dim gold crest even on an empty socket indicates a propagating slot.
+        for x in (94, 246):
+            frame[56:65, x-10:x+10] = (85, 109, 128)
+        frame[78:102, 158:182] = (105, 175, 235)
+        with patch("expedition.vision.peaks", return_value=[(324, 90, 1)]), \
+                patch("expedition.vision._glyph", side_effect=["", "Opulent", "Time"]):
+            bar, = rune_bars(frame)
+        self.assertEqual((bar.crown, bar.second_crown), (0, 2))
+        self.assertEqual(bar.slots, ("Time", "Opulent", ""))
+
+    def test_overrides_round_trip_and_old_preferences(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            (path/"profit.json").write_text(json.dumps({"league":"Old", "auto_prices":False,
+                                                        "profit":{"regular": 8, "carry": 2}}))
+            prefs = Preferences.load(path)
+            self.assertEqual((prefs.profit.regular, prefs.profit.carry, prefs.mode), (8, 2, PROFIT))
+            prefs = replace(prefs, mode=JUICED)
+            prefs.save(path)
+            self.assertEqual(Preferences.load(path), prefs)
+            survey = Survey([Marker((10,0), crown=0, second_crown=1, frames=("Power","3"),
+                                    slots=("Fire","Moon","Soul"))], start=(0,0))
+            survey.save(path/"map.json", Settings(mode=JUICED))
+            saved, st = Survey.load(path/"map.json")
+            self.assertEqual(st.mode, JUICED)
+            self.assertEqual(saved.markers[0].transfers(), ("Power", "Soul"))
+            self.assertEqual(saved.markers[0].second_crown, 1)
 
 
 class ProfitTests(unittest.TestCase):
