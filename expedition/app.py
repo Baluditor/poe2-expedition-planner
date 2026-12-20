@@ -10,11 +10,12 @@ import numpy as np
 from PIL import Image, ImageGrab, ImageTk
 
 from . import updates
-from .planner import (EASY, JUICED, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
+from .planner import (HIGH, MID, LOW, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
                       Profit, Settings, count_bound, evaluate_placements, pick, plan)
 from .preferences import Preferences
 from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, currency_text, description,
-                     export_map, export_screenshot, fit, map_image, names, rune_note, step_text, step_value)
+                     export_map, export_screenshot, fit, map_image, names, rune_note, step_text,
+                     step_value, strategy_text)
 from .rewards import ROOT, market_prices, possibilities, read_reward
 from .scout import Survey, file_frames
 from .vision import tesseract
@@ -140,7 +141,7 @@ class Planner:
         tools.pack(fill="x", padx=20)
         self.inputs = []
         choice = ttk.Combobox(tools, textvariable=self.mode, values=MODES, state="readonly",
-                              font=("Segoe UI", 10), width=18)
+                              font=("Segoe UI", 10), width=21)
         choice.pack(side="left", padx=(0, 10))
         self.choice = choice
         for title, value in [("Charges", self.charges), ("Reach (px)", self.reach), ("Radius (px)", self.radius)]:
@@ -353,7 +354,9 @@ class Planner:
                     for m in survey.markers if m.kind == "Remnant")
         if route and profit_mode:
             self.summary.config(text=f"Est. profit   {route.net_profit:,.2f} ex", fg=AQUA if route.net_profit >= 0 else GOLD)
-            self.tally.config(text=f"{route.priced_total:,.2f} quoted + {route.estimated_loot:,.2f} estimated"
+            focus = strategy_text(route, mode)
+            self.tally.config(text=(focus + "\n" if focus else "")
+                              + f"{route.priced_total:,.2f} quoted + {route.estimated_loot:,.2f} estimated"
                               f" − {route.cost:g} cost (ex)\n{len(route.steps)}/{self.charges.get()} charges"
                               f"    •    {route.remnants}/{len(ids)} remnants")
         elif route:
@@ -407,13 +410,21 @@ class Planner:
             unquoted = sum(o.value(self.prices) is None for m in survey.markers
                            if m.value_ex is None and not m.avoid for o in m.offers)
             note = f"{unread} unread remnants   •   {unquoted} unpriced offers\n" if survey.markers else ""
-            if mode == EASY:
-                note += "Prioritize chests and sellable stacks. No rune carry. Save Liquid Verisium."
-            elif mode == JUICED:
-                note += ("★ shows the rune and number of later remnants. Double-click a remnant to fix gold slots."
-                         if route else "Scout Power and Opulent first. Capture the gold borders without a tooltip.")
+            if mode == LOW:
+                note += "Collect the highest combined value of rare and regular currency chests. Other loot breaks ties."
+            elif mode == MID:
+                note += "Take the best stack at each remnant. Capture reward lists for prices. Rune bonuses are off."
+            elif mode == HIGH:
+                forgone = sum(p.forgone_quote for p in route.choices.values()) if route else 0
+                if forgone:
+                    note += (f"High gives up {forgone:,.2f} ex in quoted stacks for rune bonuses. "
+                             "Choose Mid to prioritize stacks.")
+                elif route:
+                    note += "★ counts later packs at remnants and flags. Actual rarity varies. Check gold borders."
+                else:
+                    note += "Spread gold-bordered runes to later packs first. Capture gold borders and add runic flags."
             else:
-                note += "Try Easy chests with propagation off, or Juiced remnants for monster loot."
+                note += "Compare all loot by value. Choose High for rune bonuses, Mid for runic rewards or Low for chests."
             note += "\n~ includes estimates. Adjust in Profit & prices."
         elif mode == "Normal map":
             note = "Runic monster flags come first for tablets and logbooks. Right-click the map to add missing flags."
@@ -456,11 +467,15 @@ class Planner:
                 else:
                     text += KINDS[m.kind] + ". Double-click to edit."
                 if choice and m.kind == "Remnant":
+                    if choice.inherited:
+                        text += "\nInherits " + " + ".join(choice.inherited)
                     tip = rune_note(m, choice, self.mode.get())
                     if tip:
                         text += "\n" + tip
                     elif choice.bonus:
                         text += f"\n★ {choice.carry} → {choice.later} later remnants (+~{choice.bonus:.2f} ex)."
+                elif choice and choice.inherited:
+                    text = "Runic monster pack. Inherits " + " + ".join(choice.inherited)
                 self.detail.configure(text=text)
             else:
                 self.detail.configure(text="This link keeps the next marker within placement range.")
@@ -769,7 +784,7 @@ class Planner:
                 val = o.value(self.prices)
                 selected = choice is not None and choice.offer == o
                 price = "Unpriced" if val is None else f"{val:.2f} ex"
-                transfer = " + ".join(m.transfers(o)) if self.mode.get() in (PROFIT, JUICED) else ""
+                transfer = " + ".join(m.transfers(o)) if self.mode.get() in (PROFIT, HIGH) else ""
                 listing.insert("end", ("✓ " if selected else "  ") + f"{o.label}    {price}"
                                + (f"   ★ {transfer}" if transfer else ""))
                 if selected:
@@ -1024,7 +1039,7 @@ class Planner:
             elif kind == "Calculating":
                 candidate, bound, quotes = data
                 self.reprice(quotes)
-                kept = self.route and candidate.net_profit is not None and self.route.net_profit > candidate.net_profit
+                kept = self.route and candidate.profit_rank and self.route.profit_rank > candidate.profit_rank
                 if self.route:
                     self.history.append(self.route)
                 if not kept:
@@ -1036,7 +1051,13 @@ class Planner:
                 else:
                     if self.mode.get() in MONEY_MODES:
                         if kept:
-                            result = "Kept your previous route. It has a higher estimated profit."
+                            result = "Kept your previous route. It ranks higher for this strategy."
+                        elif self.mode.get() == HIGH and not self.route.profit_rank[0]:
+                            result = "No rune transfer found. Check gold borders and runic flags."
+                        elif self.mode.get() == MID and not self.route.priced_total:
+                            result = "No quoted rewards on this route. Capture the lists or enter values."
+                        elif self.mode.get() in (HIGH, MID, LOW):
+                            result = f"Best route found for {self.mode.get()}."
                         elif not self.route.priced_total:
                             result = "No quoted loot on this route. Check the estimates in Profit & prices."
                         else:
@@ -1102,7 +1123,7 @@ class Planner:
         league = tk.StringVar(value=self.league)
         entry(win, league, 42).pack(ipady=4, anchor="w")
         auto = tk.BooleanVar(value=self.defaults.auto_prices)
-        check(win, "Refresh quotes for all three profit modes", auto).pack(anchor="w", pady=(6, 0))
+        check(win, "Refresh quotes for all profit strategies", auto).pack(anchor="w", pady=(6, 0))
         label(win, "Only league and category go to poe.ninja. Quotes refresh hourly and expire after a day.",
               MUTED, justify="left").pack(anchor="w")
         label(win, "Estimates in Exalted Orbs", LILAC, 14, True).pack(anchor="w", pady=(14, 4))
@@ -1114,8 +1135,8 @@ class Planner:
         for field, title in [("regular", "Regular currency chest"), ("rare", "Rare currency chest"),
                              ("unread", "Remnant with no priced offers"), ("mystery", "Mystery chest"),
                              ("monster", "Runic monster flag"), ("carry", "Max profit · Power per later remnant"),
-                             ("juiced_base", "Juiced · monster loot per remnant"),
-                             ("juiced_carry", "Juiced · Power per later remnant"),
+                             ("juiced_base", "High · monster loot per remnant"),
+                             ("juiced_carry", "High · Power per later pack"),
                              ("cost", "Total cost of one Expedition")]:
             col, row = divmod(len(fields), 5)
             label(grid, title).grid(row=row, column=col*2, sticky="w", padx=(22*col,8))
@@ -1194,7 +1215,7 @@ class Planner:
         self.view = None
         if survey.saved_centers:
             self.change_positions(survey.saved_centers, remember=False)
-            self.tell(f"Saved placements shown in {settings.mode}. Select Max profit and calculate to compare routes.")
+            self.tell(f"Saved placements shown in {settings.mode}. Choose a strategy and calculate to compare routes.")
             return
         self.refresh()
         self.tell(f"Opened {Path(path).name}. Calculate to compare routes.")
@@ -1241,10 +1262,12 @@ class Planner:
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
-            "Easy chests assumes you disabled runic propagation. Take valuable stacks and glowing chests. "
+            "Low favors rare and regular currency chests. Mid favors the best reward stack at each remnant. "
+            "Neither counts rune transfer. "
             "Normal map prioritizes runic flags. Right-click to add them.\n\n"
-            "Juiced remnants values monster loot. Scout gold borders before opening the tooltip. "
-            "Double-click a remnant to correct either border. ★ Power → 4 means four later remnants benefit. "
+            "High favors rune bonuses over prices. Scout gold borders before opening the tooltip. "
+            "Double-click a remnant to correct either border. ★ Power → 4 counts four later packs at "
+            "remnants or runic flags. You won't know which monsters are rare until they spawn. "
             "Duplicates add nothing. Check valuable stacks before rerolling. Lucky maps and minimum "
             "rune counts on every remnant improve rerolls. Use Clear after reroll, then rescan.\n\n"
             "Max profit uses lower rune estimates. Set your own values in Profit & prices. "

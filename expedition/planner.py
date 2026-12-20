@@ -10,10 +10,12 @@ Point = tuple[float, float]
 KINDS = {"Remnant": "Remnant", "Gold": "Rare currency", "Chest": "Currency",
          "Mystery": "Mystery chest", "X": "Special site", "Flag": "Runic monster"}
 PROFIT = "Max profit"
-EASY = "Easy chests"
-JUICED = "Juiced remnants"
-MONEY_MODES = (PROFIT, EASY, JUICED)
+HIGH = "High · Rare monsters"
+MID = "Mid · Runic rewards"
+LOW = "Low · Chests"
+MONEY_MODES = (HIGH, MID, LOW, PROFIT)
 MODES = (*MONEY_MODES, "Normal map", "Priced items only", "Most remnants", "Most currency", "Remnant value")
+LEGACY_MODES = {"Easy chests": LOW, "Juiced remnants": HIGH}
 # Relative estimates for monster drops. Blue modifiers have no assumed resale value.
 RUNE_WEIGHT = {"Power": 1.0, "Opulent": .95, "Oath": .6, "Bond": .6, "Death": .6, "Soul": .6, "Time": .6}
 RUNE_BITS = {name: 1 << i for i, name in enumerate(RUNE_WEIGHT)}
@@ -83,10 +85,12 @@ class Settings:
     count: int = 15
     reach: float = 112
     radius: float = 40
-    mode: str = MODES[0]
+    mode: str = PROFIT
     profit: Profit = Profit()
 
     def __post_init__(self):
+        if self.mode in LEGACY_MODES:
+            object.__setattr__(self, "mode", LEGACY_MODES[self.mode])
         if not (type(self.count) is int and 1 <= self.count <= 40
                 and 1 <= self.reach <= 600 and 1 <= self.radius <= 400
                 and self.mode in MODES and isinstance(self.profit, Profit)):
@@ -104,6 +108,8 @@ class Pick:
     later: int = 0
     repeats: tuple[str, ...] = ()
     monster_loot: float = 0
+    inherited: tuple[str, ...] = ()
+    forgone_quote: float = 0
 
 
 def _profit_options(marker, prices, mode, profit):
@@ -116,14 +122,14 @@ def _profit_options(marker, prices, mode, profit):
                  "Flag": profit.monster, "X": 0}[marker.kind]
         return [(Pick(value), ())]
 
-    base = profit.juiced_base if mode == JUICED else 0
+    base = profit.juiced_base if mode == HIGH else 0
     quotes = [(offer, offer.value(prices)) for offer in marker.offers]
     priced = any(value is not None for _, value in quotes)
-    if not priced and len(quotes) != 1:
+    if not quotes or (not priced and len(quotes) > 1 and mode != HIGH):
         quotes.insert(0, (None, None))
     options = {}
     for offer, price in quotes:
-        runes = marker.transfers(offer) if mode != EASY else ()
+        runes = marker.transfers(offer) if mode in (HIGH, PROFIT) else ()
         if price is None and priced and not runes:
             continue
         # An unpriced offer can win on inherited loot alone. Never add a guessed
@@ -137,9 +143,25 @@ def _profit_options(marker, prices, mode, profit):
 
 
 def _rate(mode, profit):
-    if mode == EASY:
-        return 0
-    return profit.juiced_carry if mode == JUICED else profit.carry
+    return {HIGH: profit.juiced_carry, PROFIT: profit.carry}.get(mode, 0)
+
+
+def _focus_value(mode, marker, choice):
+    """Return the part of a pick that depends only on the marker, before rune transfer."""
+    if mode == HIGH:
+        return choice.points if marker.kind == "Flag" else choice.monster_loot
+    if (mode == MID and marker.kind == "Remnant") or (mode == LOW and marker.kind in CURRENCY):
+        return choice.points
+    return 0
+
+
+def _profit_rank(mode, focus, bonus, total):
+    # Keep priorities separate from ex so a tiebreaker never inflates profit.
+    if mode == HIGH:
+        return round(bonus, 10), round(focus, 10), round(total, 10)
+    if mode in (MID, LOW):
+        return round(focus, 10), round(total, 10)
+    return (round(total, 10),)
 
 
 def _credit(choice, runes, later, rate, active=0):
@@ -154,12 +176,15 @@ class ProfitChain:
     """Choose stack and propagation together for a given blast order."""
 
     def __init__(self, markers, prices, settings):
+        self.high = settings.mode == HIGH
         self.rate = _rate(settings.mode, settings.profit)
         self.options = [_profit_options(m, prices, settings.mode, settings.profit) for m in markers]
         self.base = [row[0][0] for row in self.options]
         self.relevant = sum(1 << i for i, row in enumerate(self.options)
                             if self.rate and any(runes for _, runes in row))
-        self.remnants = sum(1 << i for i, m in enumerate(markers) if m.kind == "Remnant")
+        # A marker predicts a pack. Its rarity is unknown until it spawns.
+        self.packs = sum(1 << i for i, m in enumerate(markers)
+                         if m.kind == "Remnant" or (self.high and m.kind == "Flag"))
         self.optimize = lru_cache(maxsize=24000)(self._optimize)
 
     def pattern(self, groups):
@@ -169,17 +194,17 @@ class ProfitChain:
             # Two stones on one blast receive the same number of future targets.
             if mask & self.relevant:
                 order.extend((i, later) for i in bits(mask & self.relevant))
-            later += (mask & self.remnants).bit_count()
+            later += (mask & self.packs).bit_count()
         return tuple(reversed(order))
 
     def _optimize(self, order):
         # For each set of active runes, retain the best stack combination so far.
         # This lets a second remnant choose a different rune instead of counting
         # a duplicate Power twice, even if the second Power has the better price.
-        states = {0: (0.0, ())}
+        states = {0: ((0.0, 0.0), ())}
         for i, later in order:
             updated = {}
-            for active, (score, path) in states.items():
+            for active, ((carry, score), path) in states.items():
                 for j, (choice, runes) in enumerate(self.options[i]):
                     mask = active
                     weight = 0.0
@@ -187,9 +212,11 @@ class ProfitChain:
                         if not mask & RUNE_BITS[rune]:
                             weight += RUNE_WEIGHT[rune]
                             mask |= RUNE_BITS[rune]
-                    total = score + (choice.points - self.base[i].points) + later * self.rate * weight
-                    if mask not in updated or total > updated[mask][0]:
-                        updated[mask] = total, path + ((i, later, j, active),)
+                    bonus = later * self.rate * weight
+                    total = score + (choice.points - self.base[i].points) + bonus
+                    rank = (round(carry + bonus, 10) if self.high else 0, total)
+                    if mask not in updated or rank > updated[mask][0]:
+                        updated[mask] = rank, path + ((i, later, j, active),)
             states = updated
         return max(states.values(), key=lambda entry: entry[0])
 
@@ -197,9 +224,23 @@ class ProfitChain:
         choices = {i: self.base[i] for step in steps for i in step.hits}
         if self.relevant:
             groups = tuple(sum(1 << i for i in step.hits) for step in steps)
+            sources = {}
             for i, later, j, active in self.optimize(self.pattern(groups))[1]:
                 choice, runes = self.options[i][j]
+                if self.high and later and runes:
+                    sources[i] = runes
+                    difference = (self.base[i].price or 0) - (choice.price or 0)
+                    choice = replace(choice, forgone_quote=difference)
                 choices[i] = _credit(choice, runes, later, self.rate, active)
+            if sources:
+                # Apply the previous blasts' runes before adding this blast's sources.
+                inherited = {}
+                for step in steps:
+                    for i in step.hits:
+                        if inherited and self.packs & (1 << i):
+                            choices[i] = replace(choices[i], inherited=tuple(inherited))
+                    for i in step.hits:
+                        inherited.update(dict.fromkeys(sources.get(i, ())))
         return choices
 
 
@@ -208,7 +249,7 @@ def pick(marker, prices, mode, later=0, profit=Profit()):
     if mode in MONEY_MODES:
         rate = _rate(mode, profit)
         return max((_credit(c, runes, later, rate) for c, runes in _profit_options(marker, prices, mode, profit)),
-                   key=lambda c: (c.points, c.price or 0))
+                   key=lambda c: (c.bonus if mode == HIGH else 0, c.points, c.price or 0))
     if marker.override is not None:
         return Pick(marker.override, manual=True)
     strict = mode == "Priced items only"
@@ -245,6 +286,7 @@ class Plan:
     score: float
     remnants: int
     cost: float | None = None
+    profit_rank: tuple[float, ...] = ()
 
     @property
     def priced_total(self):
@@ -295,8 +337,11 @@ def evaluate_placements(start, markers, settings, prices, centers):
         previous = center
     if settings.mode in MONEY_MODES:
         choices = ProfitChain(markers, prices, settings).choices(steps)
-        return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()),
-                    sum(markers[i].kind == "Remnant" for i in choices), settings.profit.cost)
+        total = math.fsum(p.points for p in choices.values())
+        focus = math.fsum(_focus_value(settings.mode, markers[i], p) for i, p in choices.items())
+        bonus = math.fsum(p.bonus for p in choices.values())
+        return Plan(tuple(steps), choices, total, sum(markers[i].kind == "Remnant" for i in choices),
+                    settings.profit.cost, _profit_rank(settings.mode, focus, bonus, total))
     choices, later = {}, 0
     for step in reversed(steps):
         for i in step.hits:
@@ -385,10 +430,11 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
     options = ([[p] for p in chain.base] if chain else
                [[pick(m, prices, settings.mode, later, settings.profit)
                  for later in range(count+1)] for m in markers])
-    # A zero-value late remnant can still benefit from an earlier gold rune.
+    # A late pack can benefit from an earlier rune even if its base value is zero.
     carry_active = chain is not None and bool(chain.relevant)
+    recipients = chain.packs if carry_active else 0
     valued = [m.pos for i, m in enumerate(markers)
-              if not m.avoid and (options[i][-1].points or ((prioritize_count or carry_active) and 1 << i & rem)
+              if not m.avoid and (options[i][-1].points or 1 << i & recipients or (prioritize_count and 1 << i & rem)
                                   or (prioritize_currency and 1 << i & coins))
               and math.dist(start, m.pos) <= budget*reach+radius]
 
@@ -433,14 +479,19 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
             later += (group & rem).bit_count()
         return total
 
+    focus_values = [_focus_value(settings.mode, m, options[i][0]) for i, m in enumerate(markers)]
+
     @lru_cache(maxsize=65000)
     def fixed_score(mask):
-        return math.fsum(options[i][0].points for i in bits(mask))
+        hits = tuple(bits(mask))
+        return math.fsum(focus_values[i] for i in hits), math.fsum(options[i][0].points for i in hits)
 
-    def rank(mask, points):
+    def rank(mask, groups):
         if profit_mode:
-            # The entry cost is the same for every chain on this map.
-            return (round(points, 10),)
+            focus, total = fixed_score(mask)
+            bonus, adjustment = score(groups) if carry_active else (0, 0)
+            return _profit_rank(settings.mode, focus, bonus, total + adjustment)
+        points = score(groups)
         if settings.mode == "Normal map":
             return ((mask & flags).bit_count(), round(points, 6))
         amount = (mask & rem).bit_count()
@@ -451,20 +502,20 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
     # One bucket per number of charges spent. A state ends at a sampled center and
     # remembers every collected marker. Bridge placements can also pick up rewards.
     buckets = [{} for _ in range(budget+1)]
-    buckets[0][len(nodes)-1, 0] = (0, (), ())
+    buckets[0][len(nodes)-1, 0] = (rank(0, ()), (), ())
     refine = profit_mode or (coins and settings.mode != "Priced items only")
     finalists = {}
     for used, bucket in enumerate(buckets):
-        states = sorted(bucket.items(), key=lambda item: rank(item[0][1], item[1][0]), reverse=True)
+        states = sorted(bucket.items(), key=lambda item: item[1][0], reverse=True)
         bucket.clear()
         # A slightly lower scoring chain can have more room to reach nearby chests.
         # Compare different sets of hits, not just different endpoints on the same route.
         seen_masks = set()
-        for (_, mask), (points, _, path) in states:
+        for (_, mask), (priority, _, path) in states:
             if mask in seen_masks:
                 continue
             seen_masks.add(mask)
-            key = rank(mask, points), -used
+            key = priority, -used
             if mask not in finalists or key > finalists[mask][0]:
                 finalists[mask] = (key, path)
             if not refine or len(seen_masks) == 12:
@@ -472,7 +523,7 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         if used == budget:
             break
         # A large early reward can crowd out paths that collect it later. Reserve
-        # extra search space for broad coverage, then compare final routes in ex.
+        # extra search space for broad coverage, then compare the finalists.
         selected = {}
         def keep(order, limit):
             kept = {}
@@ -490,7 +541,7 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
             keep(sorted(states, key=lambda item: ((item[0][1] & rem).bit_count(),
                                                   (item[0][1] & coins).bit_count()), reverse=True),
                  width + width//2)
-        for (a, mask), (points, groups, path) in selected.items():
+        for (a, mask), (_, groups, path) in selected.items():
             for b, dest in enumerate(masks):
                 if not dest & ~mask or forbidden & dest:
                     continue
@@ -506,13 +557,10 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
                         extra.append(new)
                     seen |= affected
                 seq = groups + tuple(extra)
-                if profit_mode:
-                    total = fixed_score(seen) + (score(seq) if carry_active else 0)
-                else:
-                    total = score(seq)
+                priority = rank(seen, seq)
                 previous = buckets[end].get((b, seen))
-                if previous is None or total > previous[0]:
-                    buckets[end][b, seen] = (total, seq, path+line)
+                if previous is None or priority > previous[0]:
+                    buckets[end][b, seen] = (priority, seq, path+line)
 
     def finish(path):
         seen = 0
@@ -529,7 +577,10 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         return result
 
     def final_rank(result):
-        return rank(sum(1 << i for i in result.choices), result.score), -len(result.steps)
+        if profit_mode:
+            return result.profit_rank, -len(result.steps)
+        groups = tuple(sum(1 << i for i in s.hits) for s in result.steps)
+        return rank(sum(groups), groups), -len(result.steps)
 
     shortlist = sorted(finalists.values(), key=lambda item: item[0], reverse=True)
     winner = max((finish(path) for _, path in shortlist[:12 if refine else 1]), key=final_rank)
@@ -538,7 +589,8 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
     if refine:
         centers = _improve_clearance(start, markers, settings, winner)
         improved = evaluate_placements(start, markers, settings, prices, centers)
-        if not profit_mode or _rounds_safely(start, markers, settings, prices, improved):
+        if not profit_mode or (improved.profit_rank >= winner.profit_rank
+                               and _rounds_safely(start, markers, settings, prices, improved)):
             winner = improved
     return winner
 
@@ -555,10 +607,22 @@ def _rounds_safely(start, markers, settings, prices, route):
 def _fit_extra_loot(start, markers, settings, prices, route):
     """Try moving neighboring charges together to fit a missed reward."""
     reach, radius = settings.reach, settings.radius
-    missed = [(pick(m, prices, settings.mode, route.remnants, settings.profit).points, i)
-              for i, m in enumerate(markers) if i not in route.choices and not m.avoid]
-    for potential, i in sorted(missed, reverse=True):
-        if not potential or i in route.choices:
+    packs = route.remnants
+    if settings.mode == HIGH:
+        packs += sum(markers[i].kind == "Flag" for i in route.choices)
+        inherited = sum(c.bonus / c.later for c in route.choices.values() if c.later)
+    missed = []
+    for i, m in enumerate(markers):
+        if i in route.choices or m.avoid:
+            continue
+        p = pick(m, prices, settings.mode, packs, settings.profit)
+        carry = p.bonus
+        if settings.mode == HIGH and m.kind in ("Flag", "Remnant"):
+            carry += inherited
+        if p.points or carry:
+            missed.append((_profit_rank(settings.mode, _focus_value(settings.mode, m, p), carry, p.points), i))
+    for _, i in sorted(missed, reverse=True):
+        if i in route.choices:
             continue
         goal = markers[i].pos
         hits = [(j, markers[h].pos) for j, step in enumerate(route.steps) for h in step.hits]
@@ -598,7 +662,7 @@ def _fit_extra_loot(start, markers, settings, prices, route):
                     continue
                 if (i in trial.choices and route.choices.keys() <= trial.choices.keys()
                         and _rounds_safely(start, markers, settings, prices, trial)):
-                    if trial.net_profit > best.net_profit:
+                    if trial.profit_rank > best.profit_rank:
                         best = trial
                     break
         route = best
@@ -650,6 +714,7 @@ def _extra_currency(start, markers, settings, prices, result):
     radius, reach = settings.radius, settings.reach
     count_first = settings.mode == "Most currency"
     profit_mode = settings.mode in MONEY_MODES
+    packs = ("Remnant", "Flag") if settings.mode == HIGH else ("Remnant",)
     available = {i: pick(m, prices, settings.mode, profit=settings.profit).points
                  for i, m in enumerate(markers) if (profit_mode or m.kind in CURRENCY)
                  and not m.avoid and i not in result.choices}
@@ -660,7 +725,7 @@ def _extra_currency(start, markers, settings, prices, result):
             limits.append((centers[j+1], reach))
         limits.extend((markers[i].pos, radius) for i in result.steps[j].hits)
         extras = [i for i, value in available.items() if i not in result.choices
-                  and (count_first or value > 0 or (profit_mode and markers[i].kind == "Remnant"))
+                  and (count_first or value > 0 or (profit_mode and markers[i].kind in packs))
                   and all(math.dist(markers[i].pos, p) <= r+radius for p,r in limits)]
         if not extras:
             continue
@@ -681,21 +746,21 @@ def _extra_currency(start, markers, settings, prices, result):
             if any(math.dist(point, p) > r+1e-7 for p,r in limits):
                 continue
             gain = tuple(i for i in extras if math.dist(markers[i].pos, point) <= radius+1e-7)
-            if not gain or any((m.avoid or (m.kind == "Remnant" and first.get(i, j if profit_mode else math.inf) > j))
+            if not gain or any((m.avoid or (m.kind in packs and first.get(i, j if profit_mode else math.inf) > j))
                                and math.dist(m.pos, point) <= radius+1e-7 for i,m in enumerate(markers)):
                 continue
             if gain not in gains:
                 if profit_mode:
                     trial = centers[:j] + [point] + centers[j+1:]
-                    gains[gain] = evaluate_placements(start, markers, settings, prices, trial).score - result.score
+                    gains[gain] = evaluate_placements(start, markers, settings, prices, trial).profit_rank
                 else:
-                    gains[gain] = sum(available[i] for i in gain)
-            score = gains[gain]
-            if profit_mode and score <= 0:
+                    gains[gain] = (sum(available[i] for i in gain),)
+            priority = gains[gain]
+            if profit_mode and priority <= result.profit_rank:
                 continue
             margin = min([r-math.dist(point, p) for p,r in limits]
                          + [radius-math.dist(point, markers[i].pos) for i in gain])
-            rank = (len(gain) if count_first else 0, score, margin, -math.dist(centers[j], point))
+            rank = (len(gain) if count_first else 0, priority, margin, -math.dist(centers[j], point))
             if rank > best:
                 best, move = rank, point
         if move is not None:

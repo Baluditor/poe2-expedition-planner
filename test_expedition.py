@@ -11,10 +11,11 @@ from unittest.mock import Mock, patch
 import cv2 as cv
 import numpy as np
 
-from expedition.planner import (EASY, JUICED, PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
+from expedition.planner import (HIGH, MID, LOW, PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
                                 count_bound, currency_counts, evaluate_placements, pick, plan)
 from expedition.preferences import Preferences
-from expedition.render import View, currency_text, export_screenshot, fit, map_image, names, rune_note, step_text, step_value
+from expedition.render import (View, currency_text, export_screenshot, fit, map_image, names, rune_note,
+                               step_text, step_value, strategy_text)
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, nearest, translation
 from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, rune_bars
@@ -172,10 +173,10 @@ class GuideTests(unittest.TestCase):
     def test_strategy_changes_route(self):
         markers = [Marker((-9, 0), "Gold"), Marker((-19, 0), "Gold"),
                    Marker((9, 0), slots=("Power",), crown=0), Marker((19, 0))]
-        st = Settings(2, 10, 1, EASY, Profit(unread=1, rare=3, juiced_base=3, juiced_carry=1))
+        st = Settings(2, 10, 1, LOW, Profit(unread=1, rare=3, juiced_base=3, juiced_carry=1))
         easy = plan((0, 0), markers, st, {})
         self.assertEqual((set(easy.choices), easy.net_profit), ({0, 1}, 6))
-        st = replace(st, mode=JUICED)
+        st = replace(st, mode=HIGH)
         hard = plan((0, 0), markers, st, {})
         self.assertEqual((set(hard.choices), hard.net_profit), ({2, 3}, 9))
         self.assertEqual(hard, evaluate_placements((0, 0), markers, st, {}, hard.centers))
@@ -185,13 +186,13 @@ class GuideTests(unittest.TestCase):
         markers = [Marker((0, 8), slots=("Oath",), crown=0),
                    Marker((8, 0), slots=("Opulent",), crown=0),
                    Marker((-8, 0), slots=("Power",), crown=0)]
-        result = plan((0, 0), markers, Settings(3, 18, 1, JUICED), {})
+        result = plan((0, 0), markers, Settings(3, 18, 1, HIGH), {})
         self.assertEqual([step.hits for step in result.steps], [(2,), (1,), (0,)])
 
     def test_two_transfers_and_no_same_blast_bonus(self):
         markers = [Marker((9, 0), slots=("Power","Opulent"), crown=0, second_crown=1),
                    Marker((10, 0)), Marker((18, 0)), Marker((27, 0))]
-        route = evaluate_placements((0, 0), markers, Settings(3,10,2,JUICED), {}, [(9,0),(18,0),(27,0)])
+        route = evaluate_placements((0, 0), markers, Settings(3,10,2,HIGH), {}, [(9,0),(18,0),(27,0)])
         self.assertEqual(route.choices[0].carry, "Power + Opulent")
         self.assertEqual(route.choices[0].later, 2)
         self.assertAlmostEqual(route.choices[0].bonus, 3.9)
@@ -201,13 +202,18 @@ class GuideTests(unittest.TestCase):
         offers = (Reward("A", 1, ("Power",)), Reward("B", 1, ("Soul",)))
         markers = [Marker((9, 0), slots=("Power",), crown=0), Marker((18, 0), crown=0, offers=offers),
                    Marker((27, 0)), Marker((36, 0))]
-        settings = Settings(4,10,1,JUICED)
+        settings = Settings(4,10,1,HIGH)
         prices = {"a": 5, "b": 4}
         route = plan((0,0), markers, settings, prices)
         self.assertEqual(route.choices[1].offer, offers[1])
         self.assertAlmostEqual(route.choices[1].bonus, 1.2)
         prices["a"] = 25
         route = plan((0,0), markers, settings, prices)
+        self.assertEqual(route.choices[1].offer, offers[1])
+        self.assertAlmostEqual(route.choices[1].bonus, 1.2)
+        # With the same rune estimates, Max profit can give up the bonus for a pricier stack.
+        balanced = replace(settings, mode=PROFIT, profit=Profit(carry=1))
+        route = plan((0,0), markers, balanced, prices)
         self.assertEqual(route.choices[1].offer, offers[0])
         self.assertEqual(route.choices[1].bonus, 0)
         self.assertEqual(route.choices[1].repeats, ("Power",))
@@ -215,20 +221,20 @@ class GuideTests(unittest.TestCase):
 
     def test_unmarked_opulent_and_blue_modifiers_give_no_carry(self):
         m = Marker((10,0), slots=("Prismatic","Opulent"), crown=0)
-        self.assertEqual(pick(m, {}, JUICED, 10).bonus, 0)
+        self.assertEqual(pick(m, {}, HIGH, 10).bonus, 0)
         m.crown = 1
-        self.assertGreater(pick(m, {}, JUICED, 10).bonus, 0)
-        self.assertEqual(pick(m, {}, EASY, 10).bonus, 0)
+        self.assertGreater(pick(m, {}, HIGH, 10).bonus, 0)
+        self.assertEqual(pick(m, {}, LOW, 10).bonus, 0)
         self.assertEqual(pick(m, {}, "Normal map", 10).carry, "")
         m.value_ex = 2
-        self.assertEqual(pick(m, {}, JUICED, 10).points, 2)
+        self.assertEqual(pick(m, {}, HIGH, 10).points, 2)
 
     def test_easy_uses_best_stack_and_skips_reroll_advice(self):
         m = Marker((9,0), crown=0, offers=(Reward("Chaos Orb", 3, ("Fire",)),
                                            Reward("B", 1, ("Power",))))
-        p = pick(m, {"chaosorb": 2, "b": 5}, EASY, 12)
+        p = pick(m, {"chaosorb": 2, "b": 5}, LOW, 12)
         self.assertEqual((p.price, p.points, p.carry), (6, 6, ""))
-        self.assertIn("Save Liquid Verisium", rune_note(m, p, EASY))
+        self.assertIn("Save Liquid Verisium", rune_note(m, p, LOW))
 
     def test_normal_map_flag_wins_over_distant_reward(self):
         m = [Marker((8,0), "Flag"), Marker((-8,0), offers=(Reward("A"),))]
@@ -253,16 +259,119 @@ class GuideTests(unittest.TestCase):
                                                         "profit":{"regular": 8, "carry": 2}}))
             prefs = Preferences.load(path)
             self.assertEqual((prefs.profit.regular, prefs.profit.carry, prefs.mode), (8, 2, PROFIT))
-            prefs = replace(prefs, mode=JUICED)
+            prefs = replace(prefs, mode=HIGH)
             prefs.save(path)
             self.assertEqual(Preferences.load(path), prefs)
             survey = Survey([Marker((10,0), crown=0, second_crown=1, frames=("Power","3"),
                                     slots=("Fire","Moon","Soul"))], start=(0,0))
-            survey.save(path/"map.json", Settings(mode=JUICED))
+            survey.save(path/"map.json", Settings(mode=HIGH))
             saved, st = Survey.load(path/"map.json")
-            self.assertEqual(st.mode, JUICED)
+            self.assertEqual(st.mode, HIGH)
             self.assertEqual(saved.markers[0].transfers(), ("Power", "Soul"))
             self.assertEqual(saved.markers[0].second_crown, 1)
+
+
+class StrategyTests(unittest.TestCase):
+    def test_three_routes_from_one_detonator(self):
+        markers = [Marker((9, 0), crown=0, offers=(Reward("A", 1, ("Power",)), Reward("B", 1, ("Fire",)))),
+                   Marker((19, 0), "Flag"), Marker((-9, 0), "Gold"), Marker((-19, 0), "Chest"),
+                   Marker((0, 9), offers=(Reward("C", 3), Reward("B"))), Marker((0, 19), "Mystery")]
+        prices = {"a": 1, "b": 15, "c": 10}
+        for mode, target, focus, gross in [(HIGH, {0, 1}, 1, 5), (MID, {4, 5}, 30, 30.5), (LOW, {2, 3}, 3.5, 3.5)]:
+            with self.subTest(mode=mode):
+                settings = Settings(2, 10, 1, mode, Profit(cost=2))
+                route = plan((0, 0), markers, settings, prices)
+                self.assertEqual(set(route.choices), target)
+                self.assertEqual(route.profit_rank[0], focus)
+                self.assertEqual(route.net_profit, gross - 2)
+                self.assertEqual(route.priced_total + route.estimated_loot, gross)
+                self.assertIn(f"{focus:.2f} ex", strategy_text(route, mode))
+                self.assertEqual(route, evaluate_placements((0, 0), markers, settings, prices, route.centers))
+                if mode == HIGH:
+                    self.assertEqual(route.choices[0].offer.name, "A")
+                    self.assertEqual(route.choices[0].later, 1)
+                    self.assertEqual(route.choices[0].forgone_quote, 14)
+                    self.assertIn("14.00 ex more", rune_note(markers[0], route.choices[0], HIGH))
+                    self.assertEqual(route.choices[1].inherited, ("Power",))
+                if mode == MID:
+                    self.assertEqual(route.choices[4].offer, Reward("C", 3))
+
+    def test_pack_timing_repeats_and_exclusions(self):
+        markers = [Marker((9, 0), frames=("Power",)), Marker((9, 1), "Flag"),
+                   Marker((18, 0), "Flag"), Marker((19, 1), frames=("Power",)),
+                   Marker((27, 0), "Flag"), Marker((27, 1), "Gold")]
+        settings = Settings(4, 10, 2, HIGH)
+        route = evaluate_placements((0, 0), markers, settings, {}, [(9, 0), (18, 0), (18, 0), (27, 0)])
+        self.assertEqual((route.choices[0].later, route.choices[0].bonus), (3, 3))
+        self.assertEqual(route.choices[3].repeats, ("Power",))
+        self.assertEqual([route.choices[i].inherited for i in range(6)],
+                         [(), (), ("Power",), ("Power",), ("Power",), ()])
+        self.assertEqual(route.profit_rank[0], 3)
+        self.assertIn("3 packs", strategy_text(route, HIGH))
+        self.assertIn("3 later packs", rune_note(markers[0], route.choices[0], HIGH))
+        markers[4].avoid = True
+        route = plan((0, 0), markers, settings, {})
+        self.assertNotIn(4, route.choices)
+        # A separate blast for the nearby flag lets it inherit Power, too.
+        self.assertEqual(route.steps[0].hits, (0,))
+        self.assertEqual(route.profit_rank[0], 3)
+
+    def test_mid_uses_stack_values_and_one_fallback_per_unpriced_stone(self):
+        offers = (Reward("A", 2, ("Power",)), Reward("B", 3, ("Fire",)))
+        markers = [Marker((9, 0), offers=offers, crown=0), Marker((19, 0), offers=(Reward("Z"), Reward("Y"))),
+                   Marker((-9, 0), "Gold", value_ex=500)]
+        settings = Settings(2, 10, 1, MID, Profit(unread=2, juiced_carry=100))
+        prices = {"a": 5, "b": 4}
+        route = plan((0, 0), markers, settings, prices)
+        self.assertEqual((route.choices[0].offer, route.choices[0].carry), (offers[1], ""))
+        self.assertEqual((route.priced_total, route.estimated_loot, route.net_profit), (12, 2, 14))
+        other = evaluate_placements((0, 0), markers, settings, prices, [(-9, 0)])
+        self.assertGreater(other.net_profit, route.net_profit)
+        self.assertLess(other.profit_rank, route.profit_rank)
+
+    def test_high_selects_a_real_offer_without_prices(self):
+        offers = (Reward("A", 1, ("Fire",)), Reward("B", 2, ("Soul",)))
+        markers = [Marker((9, 0), slots=("Power",), crown=0, offers=offers), Marker((19, 0), "Flag")]
+        route = plan((0, 0), markers, Settings(2, 10, 1, HIGH), {})
+        self.assertEqual(route.choices[0].offer, offers[1])
+        self.assertEqual(route.choices[1].inherited, ("Soul",))
+        self.assertEqual(route.choices[0].forgone_quote, 0)
+        self.assertAlmostEqual(route.net_profit, 4.6)
+
+    def test_low_weights_rare_and_regular_chests_then_counts_incidental_loot(self):
+        markers = [Marker((-9, 0), "Gold"), Marker((-10, 0), value_ex=23),
+                   Marker((9, 0), "Chest"), Marker((10, 0), "Chest")]
+        for regular, expected in ((.5, {0, 1}), (1.5, {0, 1}), (2, {2, 3})):
+            settings = Settings(1, 10, 2, LOW, Profit(regular=regular, rare=3))
+            route = plan((0, 0), markers, settings, {})
+            self.assertEqual(set(route.choices), expected)
+            self.assertEqual(route.profit_rank[0], max(3, 2 * regular))
+        markers[1].pos = (0, 9)
+        self.assertEqual(set(plan((0, 0), markers, settings, {}).choices), {2, 3})
+
+    def test_adjustment_prefers_the_requested_loot(self):
+        markers = [Marker((9, 0), "X"), Marker((9, 3), "Chest"), Marker((9, -3), value_ex=100)]
+        for mode, expected in ((LOW, {0, 1}), (MID, {0, 2})):
+            settings = Settings(1, 10, 2, mode)
+            route = evaluate_placements((0, 0), markers, settings, {}, [(9, 0)])
+            for refine in (_extra_currency, _fit_extra_loot):
+                self.assertEqual(set(refine((0, 0), markers, settings, {}, route).choices), expected)
+
+    def test_saved_strategy_names_and_values(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            for saved, mode in (("Easy chests", LOW), ("Juiced remnants", HIGH), (MID, MID)):
+                prefs = Preferences("Test", False, Profit(rare=9), mode)
+                prefs.save(path)
+                survey = Survey([Marker((9, 0), "Chest")], start=(0, 0))
+                survey.save(path/"map.json", Settings(mode=mode, profit=prefs.profit))
+                for name in ("map.json", "profit.json"):
+                    f = path/name
+                    data = json.loads(f.read_text("utf-8"))
+                    data.get("settings", data)["mode"] = saved
+                    f.write_text(json.dumps(data), encoding="utf-8")
+                self.assertEqual(Preferences.load(path), prefs)
+                self.assertEqual(Survey.load(path/"map.json")[1], Settings(mode=mode, profit=prefs.profit))
 
 
 class ProfitTests(unittest.TestCase):

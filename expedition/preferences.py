@@ -2,7 +2,7 @@
 import json
 from dataclasses import asdict, dataclass
 
-from .planner import MODES, PROFIT, Profit
+from .planner import LEGACY_MODES, MODES, PROFIT, Profit
 from .rewards import DATA, LEAGUE, key
 
 
@@ -23,7 +23,8 @@ class Preferences:
     def load(cls, directory=DATA):
         try:
             raw = json.loads((directory / "profit.json").read_text("utf-8"))
-            return cls(raw["league"], raw["auto_prices"], Profit(**raw["profit"]), raw.get("mode", PROFIT))
+            mode = raw.get("mode", PROFIT)
+            return cls(raw["league"], raw["auto_prices"], Profit(**raw["profit"]), LEGACY_MODES.get(mode, mode))
         except (OSError, KeyError, TypeError, ValueError):
             return cls()
 

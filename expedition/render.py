@@ -6,7 +6,7 @@ import cv2 as cv
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .planner import CURRENCY, EASY, JUICED, KINDS, currency_counts
+from .planner import CURRENCY, HIGH, MID, LOW, KINDS, currency_counts
 
 
 BG = "#10171f"
@@ -37,6 +37,8 @@ def names(markers):
 
 
 def description(index, marker, choice, ids):
+    if marker.kind == "Flag" and choice and choice.inherited:
+        return "Runic monster   ·   " + " + ".join(choice.inherited)
     if marker.kind != "Remnant":
         return KINDS[marker.kind]
     label = ids[index]
@@ -59,13 +61,21 @@ def step_text(step, survey, route, ids):
 
 def rune_note(marker, choice, mode):
     """Explain a specific, confirmed choice without assigning a value to a reroll."""
-    if mode == EASY:
+    if mode == LOW:
         return "Take the best stack. Save Liquid Verisium."
-    if mode != JUICED or choice.manual:
+    if mode == MID and not choice.manual:
+        return ("This is the most valuable priced stack here." if choice.price is not None
+                else "No quote here. Check the offers or enter a fixed value.")
+    if mode != HIGH or choice.manual:
         return ""
     slots = marker.runes_for(choice.offer)
     if choice.carry and choice.later:
-        return f"★ {choice.carry} reaches {choice.later} later remnants (+~{choice.bonus:.2f} ex)."
+        packs = "pack" if choice.later == 1 else "packs"
+        tip = f"★ {choice.carry} reaches {choice.later} later {packs} (+~{choice.bonus:.2f} ex)."
+        if choice.forgone_quote:
+            more = " more" if choice.price is not None else ""
+            tip += f" Another stack is quoted at {choice.forgone_quote:,.2f} ex{more}."
+        return tip
     if max(len(slots), len(marker.slots)) >= 8:
         return "Check all high-tier recipes before rerolling."
     if "Opulent" in slots:
@@ -77,7 +87,7 @@ def rune_note(marker, choice, mode):
     if choice.repeats:
         return "Already active. A repeat adds no extra bonus."
     if choice.carry:
-        return "No later remnants to benefit from this rune."
+        return "No later packs to benefit from this rune."
     if not marker.offers or choice.price is None:
         return "Check the reward list before spending Liquid Verisium."
     return "No useful carry. Consider a reroll only if the reward is cheap."
@@ -99,6 +109,21 @@ def currency_text(markers, route):
         hits, total = counts[kind]
         return f"{hits}/{total}" if route else str(total)
     return f"Currency     {amount('Chest')} regular     •     {amount('Gold')} rare"
+
+
+def strategy_text(route, mode):
+    """Show how much of the total comes from the chosen priority."""
+    if mode == HIGH:
+        packs = sum(bool(p.inherited) for p in route.choices.values())
+        if not packs:
+            return "No rune bonus reaches a later pack"
+        unit = "pack" if packs == 1 else "packs"
+        return f"Rune bonuses on {packs} {unit}   ·   ~{route.profit_rank[0]:,.2f} ex"
+    if mode == MID:
+        return f"Runic rewards   ·   {route.profit_rank[0]:,.2f} ex"
+    if mode == LOW:
+        return f"Currency chests   ·   ~{route.profit_rank[0]:,.2f} ex"
+    return ""
 
 
 @dataclass(frozen=True)
@@ -338,6 +363,7 @@ def export_map(path, survey, route, settings, league, terrain=True):
     pen.text((1164, height-120), "Terrain can block a suggested placement.", font=font(16), fill=MUTED)
     if profit is not None:
         pen.text((1164, height-90), "~ includes estimates. Cost is deducted once.", font=font(16), fill=MUTED)
+        pen.text((1164, height-60), strategy_text(route, settings.mode), font=font(16, True), fill=AQUA)
     legend = ("Numbers mark charge centers. Small rings mark currency. Mint means covered, orange means skipped. "
               "Stars mark rare chests." if terrain and survey.background is not None
               else "R = remnant      $ = rare currency      c = currency      ? = mystery      "

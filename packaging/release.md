@@ -1,12 +1,18 @@
 **[Download the Windows installer](https://github.com/Baluditor/poe2-expedition-planner/releases/latest/download/Expedition-Planner-Setup.exe)**
 
-If you're on 1.2, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
+If you're on 1.2 or 1.3, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What's new in 1.3
+## What's new in 1.4
 
-Choose **Easy chests** when rune transfer is disabled. Choose **Juiced remnants** to put strong runes early and estimate monster loot. **Normal map** now prioritizes runic monster flags.
+Pick a strategy in the top-left dropdown and click **Calculate best route**.
 
-The planner reads up to two gold borders and avoids counting the same rune twice. A route label like **★ Power → 4** means four later remnants benefit. Double-click a remnant to correct a border or clear an old roll. Check your estimates and save a preferred strategy in **Profit & prices**.
+- **High** spreads gold-bordered rune bonuses to later packs for rare monster farming. Right-click to add runic monster flags. The planner counts packs because the screenshot can't show which monsters will spawn rare.
+- **Mid** goes for the most valuable reward stacks at remnants. Capture the reward lists to compare prices.
+- **Low** goes for the highest combined value of rare and regular currency chests.
+
+The sidebar shows how much of your total comes from the chosen priority. High also shows when it passes up a more expensive stack. **Max profit** still compares all loot by value. Choose your usual strategy and click **Save** in **Profit & prices** to start new maps with it.
+
+Older maps and preferences open **Juiced remnants** as High and **Easy chests** as Low.
 
 See the [strategy guide](https://github.com/Baluditor/poe2-expedition-planner#pick-a-strategy) for the assumptions and controls.
 
