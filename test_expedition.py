@@ -272,6 +272,16 @@ class GuideTests(unittest.TestCase):
 
 
 class StrategyTests(unittest.TestCase):
+    def test_high_keeps_different_orders_until_the_next_pack(self):
+        markers = [Marker((8, 0), crown=0, offers=(Reward("A", 1, ("Fire",)), Reward("B", 3, ("Power",)))),
+                   Marker((0, 8), crown=0, offers=(Reward("C", 3, ("Soul",)), Reward("D", 2, ("Power",)))),
+                   Marker((0, -8), "Flag")]
+        prices = {"a": 14, "b": 2, "c": 5, "d": 6}
+        route = plan((0, 0), markers, Settings(3, 18, 1, HIGH), prices)
+        self.assertEqual([s.hits for s in route.steps], [(0,), (1,), (2,)])
+        self.assertEqual(route.choices[2].inherited, ("Power", "Soul"))
+        self.assertAlmostEqual(route.profit_rank[0], 2.6)
+
     def test_three_routes_from_one_detonator(self):
         markers = [Marker((9, 0), crown=0, offers=(Reward("A", 1, ("Power",)), Reward("B", 1, ("Fire",)))),
                    Marker((19, 0), "Flag"), Marker((-9, 0), "Gold"), Marker((-19, 0), "Chest"),

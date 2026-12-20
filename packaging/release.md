@@ -1,6 +1,10 @@
 **[Download the Windows installer](https://github.com/Baluditor/poe2-expedition-planner/releases/latest/download/Expedition-Planner-Setup.exe)**
 
-If you're on 1.2 or 1.3, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
+If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
+
+## What changed in 1.4.1
+
+High now compares more blast orders before picking a route. Two orders can tie for the first two blasts, then give a later pack different bonuses. Recalculate a saved High route to check for a better order.
 
 ## What's new in 1.4
 

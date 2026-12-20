@@ -536,6 +536,18 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
                 if len(selected) >= limit:
                     break
 
+        if settings.mode == HIGH and carry_active:
+            # A pricier stack can win a tie now but lose once a later pack inherits
+            # both runes. Save room for different blast orders before nearby centers.
+            def distinct_orders():
+                orders = set()
+                for key, state in states:
+                    groups = state[1]
+                    if groups not in orders:
+                        orders.add(groups)
+                        yield key, state
+
+            keep(distinct_orders(), width // 3)
         keep(states, width)
         if profit_mode and len(states) > width:
             keep(sorted(states, key=lambda item: ((item[0][1] & rem).bit_count(),
