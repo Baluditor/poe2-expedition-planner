@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageGrab, ImageTk
 
 from . import updates
+from .overlay import GameOverlay
 from .planner import (CHESTS, CURRENCY, HIGH, MID, LOW, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
                       Profit, Settings, count_bound, evaluate_placements, pick, plan)
 from .preferences import Preferences
@@ -78,6 +79,7 @@ class Planner:
         style.configure("Vertical.TScrollbar", troughcolor=PANEL, background=BUTTON,
                         bordercolor=PANEL, arrowcolor=MUTED)
         self.survey = Survey()
+        self.overlay = GameOverlay()
         self.route = self.view = self.highlight = self.drag = None
         self.ruler = None
         self.events = queue.Queue()
@@ -170,6 +172,11 @@ class Planner:
         self.tally.pack(fill="x", pady=(1, 3))
         self.currency_note = label(side, color=GOLD, anchor="w", bold=True)
         self.currency_note.pack(fill="x", pady=(0, 9))
+        guide = tk.Frame(side, bg=PANEL)
+        guide.pack(fill="x", pady=(0, 7))
+        self.overlay_button = button(guide, "Show in game   F6", self.toggle_overlay)
+        self.overlay_button.pack(side="left", fill="x", expand=True)
+        button(guide, "Overlay keys", self.overlay_help).pack(side="right", padx=(6, 0))
         tabs = tk.Frame(side, bg=PANEL)
         tabs.pack(fill="x")
         self.tabs = {}
@@ -350,6 +357,7 @@ class Planner:
 
     def refresh(self):
         survey, route = self.survey, self.route
+        self.sync_overlay()
         ids = names(survey.markers)
         mode = self.mode.get()
         chests = mode == CHESTS
@@ -934,8 +942,39 @@ class Planner:
             button(win, "Clear after reroll", lambda: finish(reset=True)).pack(side="left", padx=6)
         button(win, "Apply", finish, AQUA).pack(side="right")
 
+    def sync_overlay(self):
+        ready = not self.busy and self.route and self.route.steps and self.survey.start is not None
+        self.overlay.set_route(self.route if ready else None)
+        on = self.overlay.enabled
+        self.overlay_button.configure(text="Hide in game   F6" if on else "Show in game   F6",
+                                      state="normal" if ready else "disabled",
+                                      bg=AQUA if on else BUTTON, fg=BG if on else PAPER)
+
+    def toggle_overlay(self):
+        self.overlay.toggle()
+        self.sync_overlay()
+        if self.overlay.enabled:
+            self.tell("Return to PoE 2. Open the Tab map and press F7 to align the route. F6 hides it.", AQUA)
+        else:
+            self.tell("Game overlay off. Press F6 in PoE 2 to show the route again.")
+
+    def overlay_help(self):
+        messagebox.showinfo("Game overlay",
+            "Calculate a route or place charges, then switch to PoE 2 in windowed or borderless mode. "
+            "The guide hides when you switch apps. Clicks pass through to the game.\n\n"
+            "F6 shows or hides the compact route.\n\n"
+            "F7 reads one view of the open Tab map. Stand still and use the same zoom as your survey. "
+            "The planner needs at least three matching icons. Crosshairs mark charge centers. "
+            "Toggle Circles in the planner to show or hide blast radii.\n\n"
+            "The guide stays fixed. Press F7 again after moving or panning. "
+            "If matching fails, point at the detonator icon on the Tab map and press Shift+F7 to pin START. "
+            "Manual alignment assumes a full game screenshot at the same map zoom.\n\n"
+            "F9 shows the next charge. Shift+F9 goes back. Home shows the whole route. "
+            "Check each blast in the game and place the charge yourself.", parent=self.root)
+
     def set_busy(self, task=""):
         self.busy = task
+        self.sync_overlay()
         state = "disabled" if task else "normal"
         if task:
             self.stop_placing()
@@ -1162,7 +1201,16 @@ class Planner:
                 self.refresh()
                 self.tell("Some prices are missing or cached. Check the league, then calculate again." if self.missing
                           else f"Loaded {len(self.prices)} prices for {self.league}. Calculate again to compare routes.")
-        self.root.after(55, self.poll)
+        if self.overlay.route and self.root.state() != "withdrawn":
+            enabled = self.overlay.enabled
+            try:
+                self.overlay.poll(self.survey, float(self.radius.get()), self.circles.get())
+            except Exception as exc:
+                self.overlay.close()
+                self.tell(f"Could not show the game overlay. {exc}", GOLD)
+            if enabled != self.overlay.enabled:
+                self.sync_overlay()
+        self.root.after(25 if self.overlay.route else 55, self.poll)
 
     def reprice(self, quotes):
         self.prices, self.missing = quotes
@@ -1380,6 +1428,7 @@ class Planner:
 
     def close(self):
         self.stop.set()
+        self.overlay.close()
         self.root.destroy()
         if updates.ENABLED:
             updates.apply_on_close()

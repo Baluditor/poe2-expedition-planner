@@ -9,6 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .app import Planner
 from .capture import ClientRect
+from .overlay import render_overlay
 from .planner import CHESTS, HIGH, MID, LOW, Marker, Settings, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
@@ -21,6 +22,7 @@ def self_test(root):
         assert Path(tesseract()).parent == ROOT / "ocr"
         assert (ROOT / "planner.ico").is_file()
     app = Planner(root)
+    assert str(app.overlay_button["state"]) == "disabled"
     assert app.mode.get() == app.defaults.mode
     assert app.choice["values"][0] == CHESTS
     app.detonator.invoke()
@@ -38,6 +40,12 @@ def self_test(root):
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13
+    app.overlay_button.invoke()
+    assert app.overlay.enabled and app.overlay.route is app.route
+    card, x, y = render_overlay((1920, 1080), app.survey, app.route, 40)
+    assert card.mode == "RGBA" and card.width + x < 1920 and card.height + y < 1080
+    app.overlay_button.invoke()
+    assert not app.overlay.enabled
     assert app.route.net_profit is not None
     assert currency_counts(app.survey.markers, app.route)["Gold"] == (2, 2)
     assert ClientRect(1, 0, 0, 640, 480).capture_region()["width"] == 640

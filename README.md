@@ -29,6 +29,22 @@ Click **Try a 13-remnant route** to practice without opening the game.
 
 Press **F11** for a larger map. Click a number to inspect a step. Drag a charge to move it. **Ctrl+Z** undoes a move. Choose **Map menu → Export placements on screenshot** for one PNG.
 
+## Follow your route in PoE 2
+
+Leave the planner running with a calculated or hand-placed route. Use windowed or borderless mode in PoE 2. Choose **Show in game** in the planner or press **F6** in the game. You'll see the numbered route in a small panel.
+
+Open the centered **Tab** map at the same zoom you used for scouting. Stand still and press **F7**. The planner reads one view and looks for at least three matching map icons. The crosshairs mark charge centers. The circles show your estimated blast radius. Use **Circles** in the planner to hide them.
+
+**Press F7 again after moving or panning.** The guide stays fixed between presses. If the match is unclear, the compact route stays on screen. For manual alignment, point at the detonator icon on the Tab map and press **Shift+F7**. This pins START to your cursor without reading the screen. Manual alignment assumes the scale of a full game screenshot. Check the other landmarks before placing charges, especially if you scouted with cropped images.
+
+| Key while the overlay is on | Action |
+|---|---|
+| F9 or Shift+F9 | Focus on the next or previous charge and see its targets. |
+| Home | Show all charges. |
+| F6 | Hide the overlay. Press again to reopen the compact route. |
+
+Clicks pass through the overlay. You still place every charge yourself. The guide hides when you switch apps and returns to the compact view when you switch back. Changing routes turns it off. During recording, F7 and F9 keep their scouting functions.
+
 ## Pick a strategy
 
 | Your setup | Select | What the route values |

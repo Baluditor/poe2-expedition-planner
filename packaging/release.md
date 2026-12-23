@@ -2,15 +2,15 @@
 
 If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What's new in 1.5
+## What's new in 1.6
 
-**Currency chests only** is the default for new maps unless you've saved another strategy. A regular chest earns 1 point and a shiny chest earns 3.5. Other loot doesn't affect the route. Use **Profit & prices** to set the shiny weight to 3, 3.5 or 4. Double-click a chest to correct its type.
+You can now follow the route over PoE 2 in windowed or borderless mode. Calculate a route, keep the planner open and press **F6** in the game. Clicks pass through the guide.
 
-**Set detonator** lets you click the starting point directly on the screenshot. Press Esc to cancel. If you calculate without a start, the planner asks for one click and continues. Moving the start clears the old placements.
+Open the centered Tab map at your scouting zoom. Stand still and press **F7** to align the numbered crosshairs and blast circles. Each press reads one view. **Press F7 again after moving or panning.** If the planner can't match the map, point at the detonator icon and press **Shift+F7** to pin START by hand.
 
-The scanner checks more detonator sizes and keeps visible chests when bright terrain resembles an open reward list. Check the gold START marker and chest counts before placing explosives.
+Use **F9** for the next charge, **Shift+F9** to go back and **Home** for the whole route. Press **F6** to hide the guide. Check each blast in the game before placing it.
 
-See the [strategy guide](https://github.com/Baluditor/poe2-expedition-planner#pick-a-strategy) for the assumptions and controls.
+See the [overlay guide](https://github.com/Baluditor/poe2-expedition-planner#follow-your-route-in-poe-2) for setup and controls.
 
 ## First installation
 

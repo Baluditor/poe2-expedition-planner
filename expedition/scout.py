@@ -16,26 +16,32 @@ from .rewards import Reward
 from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, rune_bars
 
 
-def translation(known, visible):
-    """Vote on map translation using pairs of like icons, ignoring the moving world."""
+def shift_votes(known, visible, scale=1):
+    """Group pairs of like icons by their map displacement."""
     shifts = defaultdict(list)
-    for a in known:
-        for b in visible:
+    for i, a in enumerate(known):
+        for j, b in enumerate(visible):
             if a.kind != b.kind:
                 continue
-            dx, dy = a.x-b.x, a.y-b.y
+            dx, dy = a.x-b.x*scale, a.y-b.y*scale
             # Offset bins overlap so a one pixel shift at a boundary still agrees.
             for d in (0, 3):
                 for e in (0, 3):
-                    shifts[d, e, (dx+d)//6, (dy+e)//6].append((dx, dy, a.kind))
+                    shifts[d, e, (dx+d)//6, (dy+e)//6].append((dx, dy, a.kind, i, j))
+    return shifts.values()
+
+
+def translation(known, visible):
+    """Vote on map translation using pairs of like icons, ignoring the moving world."""
+    shifts = shift_votes(known, visible)
     if not shifts:
         return None
-    group = max(shifts.values(), key=lambda xs: (len(xs), len({x[2] for x in xs})))
+    group = max(shifts, key=lambda xs: (len(xs), len({x[2] for x in xs})))
     if len(group) < 2:
         return None
     shift = tuple(round(statistics.median(v[k] for v in group)) for k in (0, 1))
     if len(group) == 2 and not any(g[2] == "Start" for g in group):
-        if any(len(s) >= 2 and math.dist(shift, s[0][:2]) > 6 for s in shifts.values()):
+        if any(len(s) >= 2 and math.dist(shift, s[0][:2]) > 6 for s in shifts):
             return None
     return shift
 

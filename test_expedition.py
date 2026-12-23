@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 import cv2 as cv
 import numpy as np
 
+from expedition.overlay import F6, F7, F9, HOME, SHIFT, GameOverlay, match_view, pin_view, render_overlay
 from expedition.planner import (CHESTS, HIGH, MID, LOW, PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
                                 count_bound, currency_counts, evaluate_placements, pick, plan)
 from expedition.preferences import Preferences
@@ -32,6 +33,134 @@ def example_frame(survey):
         shape = FEATURES["map:" + icon.kind][:, :, None]
         image[y-9:y+9, x-9:x+9] = np.clip(shape*colors[icon.kind], 0, 255)
     return image
+
+
+class OverlayTests(unittest.TestCase):
+    def setUp(self):
+        self.survey = Survey([Marker((180, 100), "Chest"), Marker((180, 180), "Gold"),
+                              Marker((260, 145), "Chest")], (100, 100))
+        self.route = evaluate_placements(self.survey.start, self.survey.markers,
+                                         Settings(3, 100, 20, CHESTS), {},
+                                         [(180, 100), (180, 180), (260, 145)])
+
+    def test_screen_coordinates_and_native_crops(self):
+        known = self.survey.landmarks()
+        visible = [replace(i, x=i.x+328, y=i.y-93) for i in known]
+        self.assertEqual(match_view(known, visible, .75), View(.75, 246, -69.75))
+        crop = [replace(i, x=i.x*.75, y=i.y*.75) for i in known]
+        self.assertEqual(match_view(crop, visible, .75), View(1, 246, -69.75))
+        pin = pin_view(self.survey.start, (870, 512), 1080)
+        self.assertEqual(pin.screen(self.survey.start), (870, 512))
+        self.assertEqual(pin.screen(self.route.centers[0]), (930, 512))
+
+    def test_insufficient_or_ambiguous_matches_keep_the_overview(self):
+        known = self.survey.landmarks()
+        self.assertIsNone(match_view(known, known[:2], 1))
+        self.assertIsNone(match_view(known, known + [replace(i, x=i.x+500) for i in known], 1))
+        self.assertIsNone(match_view(known, known[:2]*2, 1))
+        self.assertEqual(match_view(known, known[:3], 1), View(1, 0, 0))
+
+    def test_overview_and_transparent_map(self):
+        for size in ((640, 480), (1920, 1080), (3440, 1440)):
+            card, x, y = render_overlay(size, self.survey, self.route, 20)
+            self.assertLess(x+card.width, size[0])
+            self.assertLess(y+card.height, size[1])
+        layer, x, y = render_overlay((1280, 720), self.survey, self.route, 20,
+                                     view=View(1, 300, 240), focus=0)
+        self.assertEqual((x, y), (0, 0))
+        self.assertEqual(layer.size, (1280, 720))
+        self.assertEqual(layer.getpixel((0, 0))[3], 0)
+        self.assertEqual(layer.getpixel((480, 340))[3], 255)
+        self.assertEqual(layer.getpixel((480, 320))[3], 255)
+        self.assertEqual(layer.getpixel((560, 385))[3], 0)
+        no_rings, _, _ = render_overlay((1280, 720), self.survey, self.route, 0,
+                                         view=View(1, 300, 240), focus=0)
+        self.assertEqual(no_rings.getpixel((480, 320))[3], 0)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows overlay")
+    def test_one_capture_per_press_and_no_stale_placements(self):
+        from expedition.windows import ClientRect
+        client = ClientRect(10, -1920, 75, 1280, 720)
+        guide = GameOverlay()
+        guide.window = Mock()
+        guide.capture = Mock()
+        guide.capture.foreground.return_value = client
+        guide.set_route(self.route)
+
+        def tick(*keys):
+            guide.capture.held.side_effect = lambda key: key in keys
+            guide.poll(self.survey, 20, True)
+
+        def finish_match():
+            for _ in range(100):
+                tick(F7)
+                if guide.pending is None:
+                    return
+                time.sleep(.005)
+            self.fail("Alignment did not finish")
+
+        tick(F7)
+        guide.capture.snapshot.assert_not_called()
+        tick(F6)
+        tick(F6)
+        guide.window.show.assert_called_once()
+        guide.capture.snapshot.assert_not_called()
+        tick(F9)
+        self.assertEqual(guide.focus, 0)
+        tick()
+        tick(F9)
+        self.assertEqual(guide.focus, 1)
+        tick()
+        tick(SHIFT, F9)
+        self.assertEqual(guide.focus, 0)
+        tick(HOME)
+        self.assertIsNone(guide.focus)
+        view = View(.5, 400, 200)
+        with patch("expedition.overlay.align_frame", return_value=view):
+            tick(F7)
+            guide.window.hide.assert_called()
+            finish_match()
+            tick(F7)
+        self.assertEqual(guide.view, view)
+        self.assertEqual(guide.window.show.call_args.args[:2], (-1920, 75))
+        guide.capture.snapshot.assert_called_once_with(client)
+        tick()
+        guide.capture.snapshot.return_value = None
+        tick(F7)
+        finish_match()
+        self.assertIsNone(guide.view)
+        self.assertTrue(guide.notice)
+        self.assertLess(guide.window.show.call_args.args[2].width, client.width)
+        tick()
+        guide.cursor = Mock(return_value=(320, 400))
+        tick(SHIFT, F7)
+        self.assertEqual(guide.view.screen(self.survey.start), (320, 400))
+        self.assertEqual(guide.capture.snapshot.call_count, 2)
+        guide.capture.foreground.return_value = None
+        tick()
+        self.assertIsNone(guide.view)
+        self.assertIsNone(guide.drawn)
+        guide.capture.foreground.return_value = client
+        tick()
+        tick(F7)
+        guide.set_route(None)
+        tick()
+        self.assertFalse(guide.enabled)
+        self.assertFalse(guide.requested)
+        self.assertEqual(guide.capture.snapshot.call_count, 2)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows overlay")
+    def test_capture_discards_a_focus_change(self):
+        from expedition import capture
+        client = capture.ClientRect(1, 20, 50, 900, 600)
+        with patch.object(capture.mss, "mss") as factory, patch.object(capture, "foreground") as front:
+            grab = factory.return_value.__enter__.return_value.grab
+            front.return_value = None
+            self.assertIsNone(capture.snapshot(client))
+            grab.assert_not_called()
+            front.side_effect = [client, None]
+            self.assertIsNone(capture.snapshot(client))
+            grab.assert_called_once_with(client.capture_region())
 
 
 class RoutingTests(unittest.TestCase):

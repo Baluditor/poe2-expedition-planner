@@ -33,8 +33,19 @@ def held(vk):
     return bool(user.GetAsyncKeyState(vk) & 0x8000)
 
 
+def snapshot(client):
+    """Read one client image only if the same game window stays in front."""
+    with mss.mss() as capture:
+        if foreground() != client:
+            return None
+        picture = capture.grab(client.capture_region())
+        if foreground() == client:
+            return np.asarray(picture)[:, :, :3].copy()
+    return None
+
+
 def live_frames(stop, automatic):
-    """Run on a worker thread. F7 and F9 are sampled only while scouting."""
+    """Collect scouting frames until the planner stops recording."""
     previous = held(0x76)
     next_frame = 0.0
     with mss.mss() as capture:
