@@ -23,7 +23,7 @@ GLYPHS = {k: v for k, v in FEATURES.items() if k[0].isupper()}
 ANCHORS = {
     # Channel and minimum correlation at a 1440 pixel reference height.
     "Remnant": (0, .755), "Gold": (2, .82), "Chest": (2, .83),
-    "X": (0, .84), "Start": (1, .84), "Mystery": (1, .80),
+    "X": (0, .84), "Mystery": (1, .80),
 }
 
 
@@ -107,6 +107,47 @@ def _currency_icons(region, channels, scale, x0, y0):
             yield best
 
 
+def _detonator(region, green, size, x0, y0):
+    """Check all three detonator designs and return only the strongest match."""
+    best = None
+    candidates = []
+
+    def consider(x, y, score, side):
+        nonlocal best
+        if best and score <= best.confidence:
+            return
+        d = max(3, round(side / 3))
+        b, g, r, _ = cv.mean(region[y-d:y+d, x-d:x+d])
+        if 38 < g < 140 and abs(r-b) < 47:
+            best = Icon("Start", x+x0, y+y0, score)
+
+    for ref, threshold in (("Start", .84), ("StartSharp", .84), ("StartCrisp", .80)):
+        base = FEATURES["map:" + ref]
+        template = cv.resize(base, (size, size))
+        for u, v, score in peaks(green, template, .52, limit=45):
+            if score >= threshold:
+                consider(u, v, score, size)
+            elif best is None:
+                candidates.append((base, u, v))
+    if best:
+        return best
+
+    # A resized screenshot changes the icon size. Only rescan promising patches.
+    pad = size
+    sizes = {max(8, round(n*size/18)) for n in (13, 14, 15, 16, 20, 21, 22, 23, 24)}
+    for base, u, v in candidates:
+        left, top = max(0, u-pad), max(0, v-pad)
+        patch = green[top:v+pad, left:u+pad]
+        for side in sizes:
+            if side > min(patch.shape):
+                continue
+            scores = cv.matchTemplate(patch, cv.resize(base, (side, side)), cv.TM_CCOEFF_NORMED)
+            _, score, _, (x, y) = cv.minMaxLoc(scores)
+            if score >= .86:
+                consider(left+x+side//2, top+y+side//2, score, side)
+    return best
+
+
 def minimap_icons(frame, scale=1.0, *, crop=True):
     h, w = frame.shape[:2]
     x0, y0 = (int(.06 * w), int(.086 * h)) if crop else (0, 0)
@@ -115,18 +156,18 @@ def minimap_icons(frame, scale=1.0, *, crop=True):
     icons = []
     d = max(3, round(6 * scale))
     size = max(8, round(18 * scale))
-    refs = {**ANCHORS, "StartSharp": (1, .84), "StartCrisp": (1, .80),
-            "ChestCrisp": (2, .79), "MysteryCrisp": (1, .82)}
+    start = _detonator(region, channels[1], size, x0, y0)
+    if start:
+        icons.append(start)
+    refs = {**ANCHORS, "ChestCrisp": (2, .79), "MysteryCrisp": (1, .82)}
     for ref, (channel, threshold) in refs.items():
-        kind = ref.removesuffix("Sharp").removesuffix("Crisp")
-        if kind == "Start" and any(i.kind == "Start" for i in icons):
-            continue
+        kind = ref.removesuffix("Crisp")
         template = cv.resize(FEATURES["map:" + ref], (size, size))
         for u, v, score in peaks(channels[channel], template, threshold):
             b, g, r, _ = cv.mean(region[v-d:v+d, u-d:u+d])
             if kind == "Remnant" and not (b > r + 4 and 118 < b < 223 and g > 88):
                 continue
-            if kind == "Gold" and not (r > b + 61 and r > 154 and g > 125):
+            if kind == "Gold" and not (r > b + 61 and r > 154 and g > 125 and (g > b + 44 or score >= .9)):
                 continue
             # A blue spell effect can wash out the gold. Require a strong shape match there.
             if kind == "Chest" and not (r > b + 10 and g > b + (3 if score >= .92 else 7)
@@ -135,8 +176,6 @@ def minimap_icons(frame, scale=1.0, *, crop=True):
             if kind == "X" and not (b > 106 and abs(r - g) < 45):
                 continue
             if kind == "Mystery" and not (70 < r < 145 and r > b + 12):
-                continue
-            if kind == "Start" and not (38 < g < 140 and abs(r-b) < 47):
                 continue
             icons.append(Icon(kind, u + x0, v + y0, score))
     # A placed pin can cover the left half of a stone. Learn the exposed half

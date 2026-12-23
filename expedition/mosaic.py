@@ -15,7 +15,7 @@ def map_bounds(points, padding=112):
             math.ceil(max(xs))+padding+1, math.ceil(max(ys))+padding+1)
 
 
-def map_piece(frame, shift, cropped, points, bars, visible):
+def map_piece(frame, shift, cropped, points, bars, visible, *, trim=True):
     """Keep the useful map area. The scene and fixed HUD move differently from Tab icons."""
     h, w = frame.shape[:2]
     x, y = shift
@@ -28,7 +28,7 @@ def map_piece(frame, shift, cropped, points, bars, visible):
             a, b, c, d = map_bounds(visible, padding=45)
             left, top = max(0, min(left, a)), max(0, min(top, b))
             right, bottom = min(w, max(right, c)), min(h, max(bottom, d))
-        if points:
+        if trim and points:
             x0, y0, x1, y1 = map_bounds(points)
             left, top = max(left, x0-x), max(top, y0-y)
             right, bottom = min(right, x1-x), min(bottom, y1-y)

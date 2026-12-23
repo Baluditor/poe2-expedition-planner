@@ -7,14 +7,15 @@ from .rewards import Reward
 
 
 Point = tuple[float, float]
-KINDS = {"Remnant": "Remnant", "Gold": "Rare currency", "Chest": "Currency",
+KINDS = {"Remnant": "Remnant", "Gold": "Shiny currency chest", "Chest": "Currency chest",
          "Mystery": "Mystery chest", "X": "Special site", "Flag": "Runic monster"}
 PROFIT = "Max profit"
+CHESTS = "Currency chests only"
 HIGH = "High · Rare monsters"
 MID = "Mid · Runic rewards"
 LOW = "Low · Chests"
 MONEY_MODES = (HIGH, MID, LOW, PROFIT)
-MODES = (*MONEY_MODES, "Normal map", "Priced items only", "Most remnants", "Most currency", "Remnant value")
+MODES = (CHESTS, *MONEY_MODES, "Normal map", "Priced items only", "Most remnants", "Most currency", "Remnant value")
 LEGACY_MODES = {"Easy chests": LOW, "Juiced remnants": HIGH}
 # Relative estimates for monster drops. Blue modifiers have no assumed resale value.
 RUNE_WEIGHT = {"Power": 1.0, "Opulent": .95, "Oath": .6, "Bond": .6, "Death": .6, "Soul": .6, "Time": .6}
@@ -64,7 +65,7 @@ class Marker:
 
 @dataclass(frozen=True)
 class Profit:
-    """Editable starting estimates in Exalted Orbs. These are not measured drop rates."""
+    """Loot estimates in ex and the relative weight for shiny chests."""
     regular: float = DEFAULTS["profit"]["regular"]
     rare: float = DEFAULTS["profit"]["rare"]
     unread: float = DEFAULTS["profit"]["unread"]
@@ -74,10 +75,13 @@ class Profit:
     cost: float = DEFAULTS["profit"]["cost"]
     juiced_base: float = 3.0
     juiced_carry: float = 1.0
+    shiny_weight: float = 3.5
 
     def __post_init__(self):
         if any(type(x) not in (int, float) or not 0 <= x <= 1e9 for x in vars(self).values()):
             raise ValueError("Use nonnegative amounts up to one billion ex.")
+        if self.shiny_weight not in (3, 3.5, 4):
+            raise ValueError("Choose a shiny chest weight of 3, 3.5 or 4.")
 
 
 @dataclass(frozen=True)
@@ -85,7 +89,7 @@ class Settings:
     count: int = 15
     reach: float = 112
     radius: float = 40
-    mode: str = PROFIT
+    mode: str = CHESTS
     profit: Profit = Profit()
 
     def __post_init__(self):
@@ -246,6 +250,8 @@ class ProfitChain:
 
 def pick(marker, prices, mode, later=0, profit=Profit()):
     """Score only one choice per remnant. The market quote never includes monster loot."""
+    if mode == CHESTS:
+        return Pick({"Chest": 1, "Gold": profit.shiny_weight}.get(marker.kind, 0))
     if mode in MONEY_MODES:
         rate = _rate(mode, profit)
         return max((_credit(c, runes, later, rate) for c, runes in _profit_options(marker, prices, mode, profit)),
@@ -287,6 +293,11 @@ class Plan:
     remnants: int
     cost: float | None = None
     profit_rank: tuple[float, ...] = ()
+    chest_only: bool = False
+
+    @property
+    def priority(self):
+        return (self.score, len(self.choices)) if self.chest_only else self.profit_rank
 
     @property
     def priced_total(self):
@@ -317,7 +328,7 @@ def currency_counts(markers, route=None):
 def evaluate_placements(start, markers, settings, prices, centers):
     """Check a chain drawn on the screenshot and score each target at its first hit."""
     if start is None:
-        raise ValueError("Right-click the map to set the detonator first.")
+        raise ValueError("Choose Set detonator and click the starting point on the map.")
     if len(centers) > settings.count:
         raise ValueError(f"All {settings.count} charges are in use.")
     steps = []
@@ -332,6 +343,8 @@ def evaluate_placements(start, markers, settings, prices, centers):
                      and math.dist(center, marker.pos) <= settings.radius + 1e-7)
         if any(markers[i].avoid for i in hits):
             raise ValueError(f"Charge {number} would hit an excluded marker.")
+        if settings.mode == CHESTS:
+            hits = tuple(i for i in hits if markers[i].kind in CURRENCY)
         steps.append(Step(tuple(center), hits))
         seen.update(hits)
         previous = center
@@ -347,7 +360,8 @@ def evaluate_placements(start, markers, settings, prices, centers):
         for i in step.hits:
             choices[i] = pick(markers[i], prices, settings.mode, later, settings.profit)
         later += sum(markers[i].kind == "Remnant" for i in step.hits)
-    return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()), later)
+    return Plan(tuple(steps), choices, math.fsum(p.points for p in choices.values()), later,
+                chest_only=settings.mode == CHESTS)
 
 
 def count_bound(start, markers, settings):
@@ -413,6 +427,17 @@ def _centers(start, targets, radius):
 
 
 def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=420):
+    if start is None:
+        raise ValueError("Choose Set detonator and click the starting point on the map.")
+    if settings.mode == CHESTS:
+        # Only currency chests and exclusions can affect placement or break ties.
+        targets = [m for m in markers if m.kind in CURRENCY or m.avoid]
+        result = _search(start, targets, settings, {}, width)
+        return evaluate_placements(start, markers, settings, {}, result.centers)
+    return _search(start, markers, settings, prices, width)
+
+
+def _search(start, markers, settings, prices, width):
     """Search chains of legal placements. A bounded beam keeps large maps interactive."""
     if len(markers) > 30:
         width = min(width, 120)
@@ -422,6 +447,7 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
     prioritize_count = settings.mode == "Most remnants"
     prioritize_currency = settings.mode == "Most currency"
     profit_mode = settings.mode in MONEY_MODES
+    chest_only = settings.mode == CHESTS
     flags = sum(1 << i for i, m in enumerate(markers) if m.kind == "Flag")
     coins = sum(1 << i for i, m in enumerate(markers) if m.kind in CURRENCY)
     rare = sum(1 << i for i, m in enumerate(markers) if m.kind == "Gold")
@@ -447,7 +473,7 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         d = math.dist(start, (x, y))
         if d > radius:
             nodes.append((x+(start[0]-x)*radius/d, y+(start[1]-y)*radius/d))
-        if profit_mode:
+        if profit_mode or chest_only:
             nodes.extend(_intersections(start, reach, (x, y), radius))
     masks = [coverage(pos) for pos in nodes]
     nodes.append(start)
@@ -487,6 +513,10 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         return math.fsum(focus_values[i] for i in hits), math.fsum(options[i][0].points for i in hits)
 
     def rank(mask, groups):
+        if chest_only:
+            shiny = (mask & rare).bit_count()
+            n = (mask & coins).bit_count()
+            return n + shiny * (settings.profit.shiny_weight - 1), n
         if profit_mode:
             focus, total = fixed_score(mask)
             bonus, adjustment = score(groups) if carry_active else (0, 0)
@@ -549,7 +579,7 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
 
             keep(distinct_orders(), width // 3)
         keep(states, width)
-        if profit_mode and len(states) > width:
+        if (profit_mode or chest_only) and len(states) > width:
             keep(sorted(states, key=lambda item: ((item[0][1] & rem).bit_count(),
                                                   (item[0][1] & coins).bit_count()), reverse=True),
                  width + width//2)
@@ -589,20 +619,20 @@ def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=
         return result
 
     def final_rank(result):
-        if profit_mode:
-            return result.profit_rank, -len(result.steps)
+        if profit_mode or chest_only:
+            return result.priority, -len(result.steps)
         groups = tuple(sum(1 << i for i in s.hits) for s in result.steps)
         return rank(sum(groups), groups), -len(result.steps)
 
     shortlist = sorted(finalists.values(), key=lambda item: item[0], reverse=True)
     winner = max((finish(path) for _, path in shortlist[:12 if refine else 1]), key=final_rank)
-    if profit_mode:
+    if profit_mode or chest_only:
         winner = _fit_extra_loot(start, markers, settings, prices, winner)
     if refine:
         centers = _improve_clearance(start, markers, settings, winner)
         improved = evaluate_placements(start, markers, settings, prices, centers)
-        if not profit_mode or (improved.profit_rank >= winner.profit_rank
-                               and _rounds_safely(start, markers, settings, prices, improved)):
+        if not (profit_mode or chest_only) or (improved.priority >= winner.priority
+                                              and _rounds_safely(start, markers, settings, prices, improved)):
             winner = improved
     return winner
 
@@ -674,7 +704,7 @@ def _fit_extra_loot(start, markers, settings, prices, route):
                     continue
                 if (i in trial.choices and route.choices.keys() <= trial.choices.keys()
                         and _rounds_safely(start, markers, settings, prices, trial)):
-                    if trial.profit_rank > best.profit_rank:
+                    if trial.priority > best.priority:
                         best = trial
                     break
         route = best
@@ -762,13 +792,13 @@ def _extra_currency(start, markers, settings, prices, result):
                                and math.dist(m.pos, point) <= radius+1e-7 for i,m in enumerate(markers)):
                 continue
             if gain not in gains:
-                if profit_mode:
+                if profit_mode or result.chest_only:
                     trial = centers[:j] + [point] + centers[j+1:]
-                    gains[gain] = evaluate_placements(start, markers, settings, prices, trial).profit_rank
+                    gains[gain] = evaluate_placements(start, markers, settings, prices, trial).priority
                 else:
                     gains[gain] = (sum(available[i] for i in gain),)
             priority = gains[gain]
-            if profit_mode and priority <= result.profit_rank:
+            if result.priority and priority <= result.priority:
                 continue
             margin = min([r-math.dist(point, p) for p,r in limits]
                          + [radius-math.dist(point, markers[i].pos) for i in gain])

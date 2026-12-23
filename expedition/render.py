@@ -95,6 +95,8 @@ def rune_note(marker, choice, mode):
 
 def step_value(step, route):
     picks = [route.choices[i] for i in step.hits]
+    if route.chest_only:
+        return chest_points(sum(p.points for p in picks)) if picks else ""
     if route.net_profit is None:
         value = sum(p.price or 0 for p in picks)
         return f"{value:.2f} ex" if value else ""
@@ -103,12 +105,17 @@ def step_value(step, route):
     return ("~" if estimated else "") + f"{value:.2f} ex" if value else ""
 
 
-def currency_text(markers, route):
+def chest_points(value):
+    return "1 pt" if value == 1 else f"{value:g} pts"
+
+
+def currency_text(markers, route, *, chest_only=False):
     counts = currency_counts(markers, route)
     def amount(kind):
         hits, total = counts[kind]
         return f"{hits}/{total}" if route else str(total)
-    return f"Currency     {amount('Chest')} regular     •     {amount('Gold')} rare"
+    label = "shiny" if chest_only or (route and route.chest_only) else "rare"
+    return f"Currency     {amount('Chest')} regular     •     {amount('Gold')} {label}"
 
 
 def strategy_text(route, mode):
@@ -139,7 +146,7 @@ class View:
         return (x-self.left)/self.scale, (y-self.top)/self.scale
 
 
-def fit(size, survey, route, radius):
+def fit(size, survey, route, radius, *, full_image=False):
     points = [m.pos for m in survey.markers]
     if survey.start:
         points.append(survey.start)
@@ -148,7 +155,7 @@ def fit(size, survey, route, radius):
     if survey.background is not None:
         x, y = survey.origin
         h, w = survey.background.shape[:2]
-        if (not points or (len(points) >= 3 and
+        if (full_image or survey.start is None or not points or (len(points) >= 3 and
                 max(p[0] for p in points) - min(p[0] for p in points) > .67*w and
                 max(p[1] for p in points) - min(p[1] for p in points) > .62*h and
                 all(x <= a < x+w and y <= b < y+h for a,b in points))):
@@ -260,7 +267,7 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
                 if marker.kind == "Gold":
                     star(x, y-r-6)
             if labels:
-                tag((x, y+20), "Rare" if marker.kind == "Gold" else "C", edge, 12)
+                tag((x, y+20), "Shiny" if marker.kind == "Gold" else "C", edge, 12)
         if photo and marker.source != "Manual":
             if not labels or i not in ids:
                 continue
@@ -337,12 +344,18 @@ def export_map(path, survey, route, settings, league, terrain=True):
     pen = ImageDraw.Draw(image)
     profit = route.net_profit
     title = f"Expedition   /   Estimated profit {profit:,.2f} ex" if profit is not None else "Expedition   /   Remnant route"
+    if route.chest_only:
+        title = f"Currency chests   /   {chest_points(route.score)}"
     pen.text((36, 16), title, font=font(29, True), fill=PAPER)
     pen.text((37, 59), f"{league}     /     {settings.mode}     /     Reach {settings.reach:g} px"
              f"     /     Radius {settings.radius:g} px", font=font(17), fill=MUTED)
-    pen.text((1162, 22), f"{route.remnants} of {len(ids)} remnants", font=font(26, True), fill=LILAC)
+    coverage = (f"Chests covered   {len(route.choices)}" if route.chest_only
+                else f"{route.remnants} of {len(ids)} remnants")
+    subtitle = (f"Shiny = {settings.profit.shiny_weight:g} regular" if route.chest_only
+                else f"{route.priced_total:.2f} ex priced")
+    pen.text((1162, 22), coverage, font=font(26, True), fill=LILAC)
     pen.text((1163, 60), f"{len(route.steps)} of {settings.count} charges     /     "
-             f"{route.priced_total:.2f} ex priced", font=font(17), fill=AQUA)
+             f"{subtitle}", font=font(17), fill=AQUA)
     if profit is not None:
         pen.text((1164, 84), f"{route.estimated_loot:,.2f} ex estimated loot   /   {route.cost:,.2f} ex cost",
                  font=font(16), fill=GOLD)
@@ -351,7 +364,7 @@ def export_map(path, survey, route, settings, league, terrain=True):
         y = 149+j*37
         pen.text((1164, y), f"{j+1:02d}", font=font(17, True), fill=AQUA)
         label = step_text(step, survey, route, ids)
-        value = step_value(step, route) if profit is not None else ""
+        value = step_value(step, route) if profit is not None or route.chest_only else ""
         available = 360 - (pen.textlength(value, font=font(16)) + 15 if value else 0)
         while len(label) > 1 and pen.textlength(label, font=font(16)) > available:
             label = label[:-2]+"…"
@@ -365,8 +378,8 @@ def export_map(path, survey, route, settings, league, terrain=True):
         pen.text((1164, height-90), "~ includes estimates. Cost is deducted once.", font=font(16), fill=MUTED)
         pen.text((1164, height-60), strategy_text(route, settings.mode), font=font(16, True), fill=AQUA)
     legend = ("Numbers mark charge centers. Small rings mark currency. Mint means covered, orange means skipped. "
-              "Stars mark rare chests." if terrain and survey.background is not None
-              else "R = remnant      $ = rare currency      c = currency      ? = mystery      "
+              "Stars mark shiny chests." if terrain and survey.background is not None
+              else "R = remnant      $ = shiny currency      c = currency      ? = mystery      "
                    "x = special site      F = runic monster      Gray = skipped")
     pen.text((35, height-52), legend, font=font(16), fill=MUTED)
     image.save(path, format="PNG")

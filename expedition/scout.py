@@ -69,6 +69,10 @@ def analyze_frame(frame):
         frame = cv.resize(frame, (max(1, round(w*1440/h)), 1440), interpolation=cv.INTER_LINEAR)
     rows = raw_rows if native_crop else parchment(frame)
     icons = raw_icons if native_crop else minimap_icons(frame)
+    # Bright terrain can resemble a parchment row. An opaque reward panel
+    # would hide the map icons underneath it.
+    if rows and sum(i.kind in ("Chest", "Gold", "Remnant") and i.x < 750 and i.y < 1030 for i in icons) >= 3:
+        rows = []
     if rows:
         icons = [icon for icon in icons if icon.x > 775 or icon.y > 1050]
     return frame, icons, rows, native_crop
@@ -103,12 +107,18 @@ class Survey:
             icons.append(Icon("Start", *self.start, 1))
         return icons
 
+    def set_detonator(self, point):
+        self.start = point
+        self.start_mismatch = False
+
     def merge(self, icons, shift):
         for icon in icons:
             point = (icon.x+shift[0], icon.y+shift[1])
             if icon.kind == "Start":
                 if self.start is None:
                     self.start = point
+                elif math.dist(self.start, point) > 15:
+                    self.start_mismatch = True
                 continue
             existing = next((m for m in self.markers if math.dist(m.pos, point) <= 10), None)
             if existing is None:
@@ -152,7 +162,8 @@ class Survey:
         points = [m.pos for m in self.markers]
         if self.start:
             points.append(self.start)
-        piece = map_piece(frame, shift, native_crop, points, bars, [(i.x, i.y) for i in icons])
+        piece = map_piece(frame, shift, native_crop, points, bars, [(i.x, i.y) for i in icons],
+                          trim=self.start is not None)
         if self.background is not None and new_points:
             # Reveal newly discovered icons even if the previous view was sharper.
             self._weight = (np.full(self.background.shape[:2], 255, np.uint8)
@@ -195,7 +206,7 @@ class Survey:
         prior = self.landmarks()
         shift = translation(prior, icons) if prior else (0, 0)
         aligned = shift is not None and (len(icons) >= 2 or any(i.kind == "Remnant" for i in icons))
-        if not prior and len(icons) == 1 and native_crop and icons[0].kind in CURRENCY:
+        if not prior and len(icons) == 1 and icons[0].kind in CURRENCY:
             aligned = True
         if aligned:
             self.last_shift = shift

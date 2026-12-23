@@ -23,9 +23,9 @@ Click **Try a 13-remnant route** to practice without opening the game.
 
 1. For a real run, start with **Map menu → New blank map**. In the game, open the centered Tab map near the detonator.
 2. Capture a screenshot with **Win+Shift+S** and paste it into the planner with **Ctrl+V**. Paste overlapping views at the same map zoom before calculating. Include at least three matching icons in each pair. You can also import screenshots or a video with **Add screenshots / clip**.
-3. Check the gold start marker and charge count. Right-click the correct spot if a marker is missing. **Reach** and **Radius** are estimates. Use **Measure** to match them to the placement preview in your game.
-4. Capture each remnant’s reward list when you can. A map icon alone can’t reveal the item choices. Double-click a marker to fix a reading or enter a value.
-5. Choose a strategy in the top-left dropdown. In **Profit & prices**, check your league, adjust loot estimates and enter your run cost. Click **Save**, then **Calculate best route**. Follow the arrows from **START**. Check each blast circle and the terrain in the game.
+3. Check the gold **START** marker. If it's missing or misplaced, choose **Set detonator** and click the correct point on the map. Scroll to zoom or press **Esc** to cancel. Moving START clears the old placements. The planner keeps your new start when you add more views.
+4. Check your charge count. Use **Measure** to match **Reach** and **Radius** to the in-game preview. Right-click to add a missing chest. Double-click a chest to change whether it's shiny.
+5. Click **Calculate best route**. If the planner needs a start point, click the detonator when prompted. Follow the arrows from **START** and check the terrain and blast circles in the game.
 
 Press **F11** for a larger map. Click a number to inspect a step. Drag a charge to move it. **Ctrl+Z** undoes a move. Choose **Map menu → Export placements on screenshot** for one PNG.
 
@@ -33,13 +33,16 @@ Press **F11** for a larger map. Click a number to inspect a step. Drag a charge 
 
 | Your setup | Select | What the route values |
 | --- | --- | --- |
+| Currency chests only, the default | **Currency chests only** | Each regular chest scores 1 point and each shiny chest scores 3.5. Other loot never scores or breaks ties. |
 | A juiced run for rare monster drops | **High · Rare monsters** | Spread valuable gold-bordered runes to later packs. If routes tie on rune bonuses, prefer more estimated monster loot, then higher total profit. |
 | A run for the rewards you choose at remnants | **Mid · Runic rewards** | Maximize the combined value of the best stack at each remnant. Capture the reward lists so the planner can compare prices. |
-| A chest run, including Double or Nothing with runic modifiers disabled | **Low · Chests** | Maximize the combined value of rare and regular currency chests. At the starting estimates, one rare chest is worth six regular chests. |
+| Chests with extra loot along the way | **Low · Chests** | Maximize chest value using your ex estimates. Other loot breaks ties. |
 | A mix of chests and remnants | Max profit | Compare total estimated profit across all loot with a smaller allowance for inherited runes. |
 | A short encounter on a regular map | Normal map | Runic monster flags first. Right-click to add missing flags. This mode uses points. |
 
-Choose a strategy at the top left and click **Calculate best route**. You can compare strategies on the same map without scanning again. **Mid** and **Low** ignore rune transfer and use total estimated profit to break ties. The sidebar shows the value of your priority as part of the total. For example, Low can take a profitable stack along the way if it keeps the same chest value.
+**Currency chests only** works without reward lists or market prices. At the default weight, one shiny chest beats three regular chests and four regular chests beat one shiny. Choose **Profit & prices** to set the weight to 3, 3.5 or 4. The planner counts each chest once. Equal scores favor more chests, then fewer charges. Blasts can still hit other markers. Double-click a marker and select **Avoid** to keep it outside every blast.
+
+Choose a strategy at the top left and click **Calculate best route** to compare routes on the same map. For profit strategies, capture remnant reward lists and check the league, loot estimates and run cost in **Profit & prices**. **Mid** and **Low** ignore rune transfer and use total estimated profit to break ties.
 
 **High** can pass up a valuable stack to spread a rune. The sidebar shows how much quoted value you give up at the selected remnants. Choose **Max profit** if you want to weigh the quoted stacks against estimated bonuses directly.
 
@@ -82,7 +85,7 @@ The search compares possible placements within your charge budget. It keeps a li
 ## Read the map
 
 - The currency row shows covered chests out of all the chests found. Mint rings show hits, orange rings show misses and stars mark rare chests. A small **c** marks a regular chest under a charge number.
-- New maps start in **Max profit** until you save your preferred mode in **Profit & prices**. Older maps and preferences open **Juiced remnants** as **High** and **Easy chests** as **Low**. Old point overrides have no effect on profit.
+- New maps start in **Currency chests only** unless you saved another strategy in **Profit & prices**. Saved maps keep their own strategy. Older maps and preferences open **Juiced remnants** as **High** and **Easy chests** as **Low**.
 - **Most remnants** prioritizes remnant count. **Most currency** prioritizes total chests and favors rare chests on ties. **Remnant value** and **Normal map** use point scores. **Priced items only** ignores unpriced rewards unless you give them a fixed score.
 - Stand near a remnant to show its runes. Capture its English reward list to compare offers. Double-click a marker to review or correct it. **Map menu → Rescan currency** checks a saved screenshot again.
 

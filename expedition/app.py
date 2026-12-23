@@ -10,10 +10,10 @@ import numpy as np
 from PIL import Image, ImageGrab, ImageTk
 
 from . import updates
-from .planner import (HIGH, MID, LOW, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
+from .planner import (CHESTS, CURRENCY, HIGH, MID, LOW, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
                       Profit, Settings, count_bound, evaluate_placements, pick, plan)
 from .preferences import Preferences
-from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, currency_text, description,
+from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, chest_points, currency_text, description,
                      export_map, export_screenshot, fit, map_image, names, rune_note, step_text,
                      step_value, strategy_text)
 from .rewards import ROOT, market_prices, possibilities, read_reward
@@ -88,6 +88,7 @@ class Planner:
         self.circles = tk.BooleanVar(value=True)
         self.labels = tk.BooleanVar(value=False)
         self.placing = self.original = self.full = False
+        self.start_action = None
         self.focus = self.charge_drag = None
         self.history = []
         self.charges = tk.StringVar(value=str(Settings().count))
@@ -118,6 +119,8 @@ class Planner:
         self.record.pack(side="left", padx=4)
         self.add = button(header, "Add screenshots / clip", self.add_files)
         self.add.pack(side="left", padx=4)
+        self.detonator = button(header, "Set detonator", self.choose_detonator)
+        self.detonator.pack(side="left", padx=4)
         self.solve = button(header, "Calculate best route", self.calculate, AQUA)
         self.solve.pack(side="left", padx=4)
         self.menu = tk.Menu(self.root, tearoff=False)
@@ -330,9 +333,10 @@ class Planner:
             radius = 40
         self.view = self.view or fit((w, h), self.survey, self.route, radius)
         if have_map:
+            picking = self.start_action is not None
             img = map_image((w,h), self.survey, self.route, radius, self.view, self.highlight,
-                            self.terrain.get() or self.original, labels=self.labels.get(), focus=self.focus,
-                            circles=self.circles.get(), original=self.original)
+                            self.terrain.get() or self.original or picking, labels=self.labels.get(), focus=self.focus,
+                            circles=self.circles.get(), original=self.original or picking)
             self.photo = ImageTk.PhotoImage(img)
             self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         if self.ruler:
@@ -347,12 +351,21 @@ class Planner:
     def refresh(self):
         survey, route = self.survey, self.route
         ids = names(survey.markers)
-        self.currency_note.configure(text=currency_text(survey.markers, route))
         mode = self.mode.get()
+        chests = mode == CHESTS
+        self.currency_note.configure(text=currency_text(survey.markers, route, chest_only=chests))
+        self.detonator_style()
         profit_mode = mode in MONEY_MODES
         known = sum(bool(m.offers or (m.value_ex if profit_mode else m.override) is not None)
                     for m in survey.markers if m.kind == "Remnant")
-        if route and profit_mode:
+        if chests:
+            total = sum(m.kind in CURRENCY for m in survey.markers)
+            title = f"{len(route.choices)} / {total} chests" if route else CHESTS
+            summary = (f"{chest_points(route.score)}   •   {len(route.steps)}/{self.charges.get()} charges\n"
+                       if route else "")
+            self.summary.config(text=title, fg=AQUA if route else LILAC)
+            self.tally.config(text=summary + f"Regular = 1 point   •   Shiny = {self.profit.shiny_weight:g} points")
+        elif route and profit_mode:
             self.summary.config(text=f"Est. profit   {route.net_profit:,.2f} ex", fg=AQUA if route.net_profit >= 0 else GOLD)
             focus = strategy_text(route, mode)
             self.tally.config(text=(focus + "\n" if focus else "")
@@ -369,13 +382,13 @@ class Planner:
             quote_note = "No market quotes yet"
         else:
             quote_note = f"{len(self.prices)} quotes" + (" · partial" if self.missing else "")
-        self.price_note.config(text=f"{self.league}   /   {quote_note}  ↗")
+        self.price_note.config(text="Change shiny chest weight  ↗" if chests else f"{self.league}   /   {quote_note}  ↗")
         for tab, widget in self.tabs.items():
             widget.configure(bg=BUTTON if tab == self.tab else PANEL, fg=AQUA if tab == self.tab else MUTED)
         self.rows.delete(*self.rows.get_children())
         self.targets = {}
         self.rows.configure(displaycolumns=("number", "name") if self.tab == "Route" and route
-                            and not profit_mode and not route.priced_total else ("number", "name", "price"))
+                            and not profit_mode and not chests and not route.priced_total else ("number", "name", "price"))
         if self.tab == "Route" and route:
             for j, step in enumerate(route.steps):
                 text = step_text(step, survey, route, ids)
@@ -384,6 +397,8 @@ class Planner:
                 self.targets[row] = max(step.hits, key=lambda i: (i in ids, route.choices[i].bonus), default=None)
         elif self.tab == "Markers":
             order = list(ids) + [i for i in range(len(survey.markers)) if i not in ids]
+            if chests:
+                order.sort(key=lambda i: survey.markers[i].kind not in CURRENCY)
             for i in order:
                 marker = survey.markers[i]
                 chosen = route and i in route.choices
@@ -393,6 +408,8 @@ class Planner:
                     text = text.removeprefix(ids[i]).strip()
                 if marker.avoid:
                     value = "Avoid"
+                elif chests:
+                    value = chest_points(p.points) if marker.kind in CURRENCY else "Ignored"
                 elif profit_mode:
                     value = ("~" if p.price is None or p.bonus else "") + f"{p.points:.2f} ex"
                 else:
@@ -402,7 +419,12 @@ class Planner:
                 self.targets[row] = i
         note = ("Right-click to add a marker or set the detonator. Drag a marker to correct its position. "
                 "Scroll to zoom. Double-click to edit.")
-        if survey.unmatched:
+        if survey.start is None and (survey.markers or survey.background is not None):
+            note = "No detonator found. Choose Set detonator, then click its position on the screenshot."
+        elif chests:
+            note = ("Only regular and shiny currency chests score. Stars mark shiny chests. "
+                    "Double-click a chest to change its type. Adjust the shiny weight in Profit & prices.")
+        elif survey.unmatched:
             note = f"{len(survey.unmatched)} unplaced reward lists. Double-click a remnant to attach one."
         elif profit_mode:
             unread = sum(not m.offers and m.value_ex is None and not m.avoid
@@ -499,10 +521,48 @@ class Planner:
 
     def stop_placing(self):
         self.placing = False
+        self.start_action = None
+        self.detonator_style()
         self.charge_drag = None
         self.place.configure(text="Place charges", bg=BUTTON, fg=PAPER)
         self.canvas.configure(cursor="")
         self.canvas.delete("preview")
+
+    def detonator_style(self):
+        picking = self.start_action is not None
+        missing = self.survey.start is None and (self.survey.markers or self.survey.background is not None)
+        self.detonator.configure(text="Cancel start" if picking else "Set detonator",
+                                 bg=GOLD if picking or missing else BUTTON, fg=BG if picking or missing else PAPER)
+
+    def choose_detonator(self, action="manual"):
+        if self.busy:
+            return
+        if self.start_action is not None and action == "manual":
+            self.cancel()
+            return
+        self.stop_placing()
+        self.ruler = self.drag = None
+        self.start_action = action
+        self.detonator_style()
+        self.canvas.configure(cursor="crosshair")
+        self.canvas.focus_set()
+        if self.survey.background is not None:
+            size = self.canvas.winfo_width(), self.canvas.winfo_height()
+            self.view = fit(size, self.survey, self.route, 0, full_image=True)
+        self.draw()
+        self.tell("Click the detonator on the map. Scroll to zoom. Press Esc to cancel.", GOLD)
+
+    def set_detonator(self, point):
+        action = self.start_action
+        self.survey.set_detonator(point)
+        self.ruler = self.drag = None
+        self.invalidate()
+        self.refresh()
+        self.tell("Detonator set. Check the gold START marker, then calculate a route.", AQUA)
+        if action == "calculate":
+            self.calculate()
+        elif action == "place":
+            self.toggle_place()
 
     def toggle_place(self):
         if self.busy:
@@ -512,8 +572,9 @@ class Planner:
             self.tell("Finished placing charges.")
             return
         if not self.survey.start:
-            self.tell("First right-click the detonator on the map and set the start.", GOLD)
+            self.choose_detonator("place")
             return
+        self.stop_placing()
         self.placing = True
         self.ruler = None
         self.place.configure(text="Done placing", bg=AQUA, fg=BG)
@@ -541,8 +602,8 @@ class Planner:
         self.all_steps()
         count = len(positions)
         if count:
-            self.tell(f"{count} of {self.charges.get()} charges placed. {route.remnants} remnants covered. "
-                      "Check the circles in game.", AQUA)
+            coverage = (f"{len(route.choices)} currency chests" if route.chest_only else f"{route.remnants} remnants")
+            self.tell(f"{count} of {self.charges.get()} charges placed. {coverage} covered. Check the circles in game.", AQUA)
         else:
             self.tell("No charges placed. Use Place charges or calculate a route.")
 
@@ -585,6 +646,8 @@ class Planner:
             caption = f"{index+1}   /   {len(plan.steps[index].hits)} new targets"
             if plan.net_profit is not None:
                 caption += f"   /   Estimated profit {plan.net_profit:,.2f} ex"
+            elif plan.chest_only:
+                caption += f"   /   {chest_points(plan.score)}"
         except ValueError as exc:
             color = "#ff735f"
             caption = str(exc)
@@ -604,6 +667,9 @@ class Planner:
         if self.busy or not self.view:
             return
         self.canvas.focus_set()
+        if self.start_action is not None:
+            self.set_detonator(self.view.world(event.x, event.y))
+            return
         if self.ruler is not None:
             self.ruler.append(self.view.world(event.x, event.y))
             if len(self.ruler) == 2:
@@ -643,7 +709,7 @@ class Planner:
         else:
             point = view.world(event.x, event.y)
             if index == -1:
-                self.survey.start = point
+                self.survey.set_detonator(point)
             else:
                 self.survey.markers[index].pos = point
             self.invalidate()
@@ -679,6 +745,11 @@ class Planner:
             self.tell("Click two points on the map. Press Esc to cancel.", GOLD)
 
     def cancel(self):
+        if self.start_action is not None:
+            self.stop_placing()
+            self.draw()
+            self.tell("Detonator unchanged.")
+            return
         if self.full:
             self.toggle_full()
             return
@@ -697,10 +768,7 @@ class Planner:
             return
         p = self.view.world(event.x, event.y)
         def place(kind):
-            if kind == "Start":
-                self.survey.start = p
-            else:
-                self.survey.markers.append(Marker(p, kind, source="Manual"))
+            self.survey.markers.append(Marker(p, kind, source="Manual"))
             self.invalidate()
             self.refresh()
         menu = tk.Menu(self.root, tearoff=False)
@@ -714,7 +782,7 @@ class Planner:
             menu.add_separator()
         if self.survey.start:
             menu.add_command(label="Place next charge here", command=lambda: self.change_positions(self.positions()+[p]))
-        menu.add_command(label="Set detonator here", command=lambda: place("Start"))
+        menu.add_command(label="Set detonator here", command=lambda: self.set_detonator(p))
         for k, title in KINDS.items():
             menu.add_command(label="Add "+title.lower(), command=lambda kind=k: place(kind))
         menu.tk_popup(event.x_root, event.y_root)
@@ -802,12 +870,21 @@ class Planner:
             label(win, "Replace choices with one reward, e.g. 2x Chaos Orb", MUTED).pack(anchor="w", pady=(10,3))
             entry(win, custom, 44).pack(anchor="w", ipady=4)
         profit_mode = self.mode.get() in MONEY_MODES
+        chest_only = self.mode.get() == CHESTS
+        shiny = None
+        if m.kind in CURRENCY:
+            shiny = tk.BooleanVar(value=m.kind == "Gold")
+            check(win, "Shiny currency chest", shiny).pack(anchor="w", pady=6)
         value = m.value_ex if profit_mode else m.override
         prompt = ("Total value in ex, including any rune bonus. Blank uses automatic pricing."
                   if profit_mode else "Fixed score in points. Leave blank for automatic scoring.")
-        label(win, prompt, MUTED).pack(anchor="w", pady=(10,3))
         amount = tk.StringVar(value="" if value is None else f"{value:g}")
-        entry(win, amount, 20).pack(anchor="w", ipady=4)
+        if not chest_only:
+            label(win, prompt, MUTED).pack(anchor="w", pady=(10,3))
+            entry(win, amount, 20).pack(anchor="w", ipady=4)
+        else:
+            label(win, f"Only currency chests score. A shiny chest counts as {self.profit.shiny_weight:g} regular chests.",
+                  MUTED).pack(anchor="w", pady=4)
         avoid = tk.BooleanVar(value=m.avoid)
         check(win, "Avoid this marker, including overlapping circles", avoid).pack(anchor="w", pady=8)
         def finish(remove=False, reset=False):
@@ -834,9 +911,12 @@ class Planner:
                 elif attach and attach.current() > 0:
                     m.offers = self.survey.unmatched.pop(attach.current()-1)
                     m.source = "Manual"
+                if shiny is not None and shiny.get() != (m.kind == "Gold"):
+                    m.kind = "Gold" if shiny.get() else "Chest"
+                    m.source = "Manual"
                 if profit_mode:
                     m.value_ex = value
-                else:
+                elif not chest_only:
                     m.override = value
                 if borders:
                     selected = tuple(dict.fromkeys(box.get().removeprefix("Slot ") for box in borders
@@ -859,7 +939,8 @@ class Planner:
         state = "disabled" if task else "normal"
         if task:
             self.stop_placing()
-        for w in [self.record, self.add, self.more, self.toggle, self.place, self.undo, self.paste, self.pricing, *self.inputs]:
+        for w in [self.record, self.add, self.detonator, self.more, self.toggle, self.place, self.undo,
+                  self.paste, self.pricing, *self.inputs]:
             w.configure(state=state)
         self.choice.configure(state="disabled" if task else "readonly")
         self.solve.configure(state="disabled" if task in ("Calculating", "Pricing", "Screenshot", "Currency") else "normal")
@@ -889,6 +970,11 @@ class Planner:
             title="Add overlapping map images or a scouting clip",
             filetypes=[("Screenshots and clips", "*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.mov *.avi *.webm")])
         if paths:
+            if (len(paths) == 1 and Path(paths[0]).suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".webp")
+                    and not self.survey.markers and self.survey.start is None):
+                # Preserve the image for manual placement even if the scan finds no icons.
+                self.attach_screenshot(lambda: next(file_frames(paths, self.stop)))
+                return
             self.tell("Reading screenshots and matching shared markers. Esc stops the import.", GOLD)
             self.scan("Importing", lambda: file_frames(paths, self.stop))
 
@@ -1020,9 +1106,9 @@ class Planner:
                 self.view = self.focus = self.highlight = self.ruler = None
                 self.all_steps()
                 if data.start_mismatch:
-                    self.tell("The screenshot shows a different detonator. Check START. Right-click the correct spot to change it, then recalculate.", GOLD)
+                    self.tell("The screenshot shows a different detonator. Check START or choose Set detonator to move it.", GOLD)
                 elif not data.start:
-                    self.tell("Right-click the detonator on the screenshot and choose Set detonator here.", GOLD)
+                    self.tell("No detonator found. Choose Set detonator and click its position on the screenshot.", GOLD)
                 elif self.route:
                     self.tell("Matched the screenshot. Your existing placements and offers were kept.", AQUA)
                 else:
@@ -1039,7 +1125,7 @@ class Planner:
             elif kind == "Calculating":
                 candidate, bound, quotes = data
                 self.reprice(quotes)
-                kept = self.route and candidate.profit_rank and self.route.profit_rank > candidate.profit_rank
+                kept = self.route and candidate.priority and self.route.priority > candidate.priority
                 if self.route:
                     self.history.append(self.route)
                 if not kept:
@@ -1049,7 +1135,10 @@ class Planner:
                 if not self.route.steps:
                     self.tell("No scoring target in reach. Check the settings, exclusions and reward values.", GOLD)
                 else:
-                    if self.mode.get() in MONEY_MODES:
+                    if self.route.chest_only:
+                        result = ("Kept your higher scoring route." if kept else "Best chest route found.")
+                        result += f" Total of {chest_points(self.route.score)}."
+                    elif self.mode.get() in MONEY_MODES:
                         if kept:
                             result = "Kept your previous route. It ranks higher for this strategy."
                         elif self.mode.get() == HIGH and not self.route.profit_rank[0]:
@@ -1096,15 +1185,18 @@ class Planner:
             return
         s = self.survey
         if not s.markers:
-            self.tell("No markers yet. Add a centered map screenshot, or right-click the map to add markers.", GOLD)
+            self.tell("No markers yet. Add a centered map screenshot, or right-click the map to add chests or remnants.", GOLD)
+        elif settings.mode == CHESTS and not any(m.kind in CURRENCY and not m.avoid for m in s.markers):
+            self.tell("No available currency chests. Right-click to add one, rescan currency or choose another strategy.", GOLD)
         elif not s.start:
-            self.tell("I couldn't identify the detonator. Right-click its position and choose Set detonator here.", GOLD)
+            self.choose_detonator("calculate")
         else:
             refresh = (settings.mode in MONEY_MODES and self.defaults.auto_prices
                        and any(m.offers and not m.avoid and m.value_ex is None for m in s.markers))
             league = self.league
             quotes = (self.prices, self.missing)
-            self.tell("Checking poe.ninja and comparing routes…" if refresh else "Comparing routes and rewards…", AQUA)
+            self.tell("Comparing currency chest routes…" if settings.mode == CHESTS else
+                      "Checking poe.ninja and comparing routes…" if refresh else "Comparing routes and rewards…", AQUA)
 
             def solve():
                 current = market_prices(league, refresh=refresh) if settings.mode in MONEY_MODES else quotes
@@ -1118,6 +1210,14 @@ class Planner:
         if self.busy:
             return
         win = self.dialog("Profit and prices")
+        label(win, CHESTS, LILAC, 14, True).pack(anchor="w")
+        weight = tk.Frame(win, bg=PANEL)
+        weight.pack(anchor="w", pady=(3, 10))
+        label(weight, "One shiny chest counts as").pack(side="left")
+        multiplier = ttk.Combobox(weight, values=("3", "3.5", "4"), width=5, state="readonly")
+        multiplier.set(f"{self.profit.shiny_weight:g}")
+        multiplier.pack(side="left", padx=8)
+        label(weight, "regular chests. This mode ignores prices.").pack(side="left")
         label(win, "Market prices", LILAC, 14, True).pack(anchor="w")
         label(win, "League on poe.ninja", MUTED).pack(anchor="w", pady=(6, 2))
         league = tk.StringVar(value=self.league)
@@ -1148,7 +1248,8 @@ class Planner:
 
         def update(refresh=False):
             try:
-                profit = Profit(**{k: float(v.get().replace(",", ".")) for k, v in fields.items()})
+                profit = Profit(shiny_weight=float(multiplier.get()),
+                                **{k: float(v.get().replace(",", ".")) for k, v in fields.items()})
                 defaults = Preferences(league.get().strip(), auto.get(), profit, self.mode.get())
                 defaults.save()
             except ValueError:
@@ -1185,7 +1286,7 @@ class Planner:
             self.charges.set(str(Settings().count))
             self.read_count = True
         self.show_tab("Markers")
-        self.tell("Add screenshots from one map. Right-click to set the start or add a marker.")
+        self.tell("Add screenshots from one map. Use Set detonator to mark the start or right-click to add a marker.")
 
     def example(self):
         if not self.busy:
@@ -1254,14 +1355,16 @@ class Planner:
             "F11 expands the map.\n\n"
             "Numbers mark charge centers. Select a step to see its neighbors, or use the arrow keys. "
             "Drag a number to move a charge. Choose Place charges to add steps. Ctrl+Z undoes an edit.\n\n"
-            "Keep the centered Tab map open at a fixed zoom. Include the detonator and at least three "
-            "shared icons in successive screenshots. Add screenshots or a saved clip in one batch.\n\n"
+            "Keep the centered Tab map at a fixed zoom. Include three shared icons between screenshots. "
+            "If START is missing or misplaced, choose Set detonator and click the correct spot.\n\n"
             "Record new map starts a fresh survey. With PoE 2 in front, tap F7 for each snapshot. "
             "Automatic capture is for authorized testing. Stand near each stone and "
             "show its recipe list for a second. Press F9 to stop and calculate.\n\n"
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
+            "Currency chests only counts a shiny chest as 3.5 regular chests by default. Change the weight "
+            "in Profit & prices. Double-click a chest to correct its type.\n\n"
             "Low favors rare and regular currency chests. Mid favors the best reward stack at each remnant. "
             "Neither counts rune transfer. "
             "Normal map prioritizes runic flags. Right-click to add them.\n\n"

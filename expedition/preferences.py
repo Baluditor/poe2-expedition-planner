@@ -2,7 +2,7 @@
 import json
 from dataclasses import asdict, dataclass
 
-from .planner import LEGACY_MODES, MODES, PROFIT, Profit
+from .planner import CHESTS, LEGACY_MODES, MODES, Profit
 from .rewards import DATA, LEAGUE, key
 
 
@@ -11,7 +11,7 @@ class Preferences:
     league: str = LEAGUE
     auto_prices: bool = True
     profit: Profit = Profit()
-    mode: str = PROFIT
+    mode: str = CHESTS
 
     def __post_init__(self):
         if not isinstance(self.league, str) or not key(self.league) or len(self.league) > 80:
@@ -23,7 +23,7 @@ class Preferences:
     def load(cls, directory=DATA):
         try:
             raw = json.loads((directory / "profit.json").read_text("utf-8"))
-            mode = raw.get("mode", PROFIT)
+            mode = raw.get("mode", CHESTS)
             return cls(raw["league"], raw["auto_prices"], Profit(**raw["profit"]), LEGACY_MODES.get(mode, mode))
         except (OSError, KeyError, TypeError, ValueError):
             return cls()

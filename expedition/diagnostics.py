@@ -9,7 +9,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .app import Planner
 from .capture import ClientRect
-from .planner import HIGH, MID, LOW, Marker, Settings, currency_counts, plan
+from .planner import CHESTS, HIGH, MID, LOW, Marker, Settings, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
 from .scout import Survey
@@ -22,12 +22,19 @@ def self_test(root):
         assert (ROOT / "planner.ico").is_file()
     app = Planner(root)
     assert app.mode.get() == app.defaults.mode
+    assert app.choice["values"][0] == CHESTS
+    app.detonator.invoke()
+    assert app.start_action == "manual"
+    app.set_detonator((15, 24))
+    assert app.survey.start == (15, 24) and app.start_action is None
     markers = [Marker((-9, 0), "Gold"), Marker((9, 0), slots=("Power",), crown=0),
                Marker((19, 0), "Flag"), Marker((0, 9), value_ex=20)]
-    for mode, hits in ((HIGH, {1, 2}), (MID, {3}), (LOW, {0})):
+    for mode, hits in ((CHESTS, {0}), (HIGH, {1, 2}), (MID, {3}), (LOW, {0})):
         assert mode in app.choice["values"]
         route = plan((0, 0), markers, Settings(2, 10, 1, mode), {})
         assert set(route.choices) == hits
+        if mode == CHESTS:
+            assert route.score == 3.5
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13

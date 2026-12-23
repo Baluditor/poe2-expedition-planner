@@ -2,21 +2,13 @@
 
 If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What changed in 1.4.1
+## What's new in 1.5
 
-High now compares more blast orders before picking a route. Two orders can tie for the first two blasts, then give a later pack different bonuses. Recalculate a saved High route to check for a better order.
+**Currency chests only** is the default for new maps unless you've saved another strategy. A regular chest earns 1 point and a shiny chest earns 3.5. Other loot doesn't affect the route. Use **Profit & prices** to set the shiny weight to 3, 3.5 or 4. Double-click a chest to correct its type.
 
-## What's new in 1.4
+**Set detonator** lets you click the starting point directly on the screenshot. Press Esc to cancel. If you calculate without a start, the planner asks for one click and continues. Moving the start clears the old placements.
 
-Pick a strategy in the top-left dropdown and click **Calculate best route**.
-
-- **High** spreads gold-bordered rune bonuses to later packs for rare monster farming. Right-click to add runic monster flags. The planner counts packs because the screenshot can't show which monsters will spawn rare.
-- **Mid** goes for the most valuable reward stacks at remnants. Capture the reward lists to compare prices.
-- **Low** goes for the highest combined value of rare and regular currency chests.
-
-The sidebar shows how much of your total comes from the chosen priority. High also shows when it passes up a more expensive stack. **Max profit** still compares all loot by value. Choose your usual strategy and click **Save** in **Profit & prices** to start new maps with it.
-
-Older maps and preferences open **Juiced remnants** as High and **Easy chests** as Low.
+The scanner checks more detonator sizes and keeps visible chests when bright terrain resembles an open reward list. Check the gold START marker and chest counts before placing explosives.
 
 See the [strategy guide](https://github.com/Baluditor/poe2-expedition-planner#pick-a-strategy) for the assumptions and controls.
 
