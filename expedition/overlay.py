@@ -1,41 +1,22 @@
 """Match a route to a single Tab map view and draw a click-through guide."""
 import math
 import queue
-import statistics
 import threading
 
 import cv2 as cv
 from PIL import Image, ImageDraw
 
 from .render import AQUA, BG, GOLD, PAPER, View, font, names, step_text
-from .scout import shift_votes
+from .scout import match_landmarks
 from .vision import minimap_icons
 
 
 def match_view(known, visible, pixel_scale):
     """Project survey coordinates into client pixels, or decline an ambiguous match."""
-    # Full frames use 1440p map units. Snipped maps can have native pixel coordinates.
-    best, views = 2, []
-    for scale in dict.fromkeys((1, 1 / pixel_scale)):
-        for group in shift_votes(visible, known, scale):
-            if len(group) < max(3, best):
-                continue
-            count = min(len({row[3] for row in group}), len({row[4] for row in group}))
-            if count < max(3, best):
-                continue
-            dx, dy = (statistics.median(row[k] for row in group) for k in (0, 1))
-            if count > best:
-                best, views = count, []
-            views.append(View(scale * pixel_scale, dx * pixel_scale, dy * pixel_scale))
-    if not views:
+    view = match_landmarks(known, visible, pixel_scale)
+    if view is None:
         return None
-    first = views[0]
-    for view in views[1:]:
-        for icon in known:
-            point = icon.x, icon.y
-            if math.dist(first.screen(point), view.screen(point)) > 6 * pixel_scale:
-                return None
-    return first
+    return View(view.scale * pixel_scale, view.left * pixel_scale, view.top * pixel_scale)
 
 
 def align_frame(known, frame):

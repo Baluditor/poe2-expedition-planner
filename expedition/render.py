@@ -171,7 +171,7 @@ def fit(size, survey, route, radius, *, full_image=False):
 
 
 def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *,
-              labels=False, focus=None, circles=True, original=False):
+              labels=False, focus=None, circles=True, original=False, scouting=False):
     w, h = size
     photo = terrain and survey.background is not None
     if photo:
@@ -268,7 +268,17 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
                     star(x, y-r-6)
             if labels:
                 tag((x, y+20), "Shiny" if marker.kind == "Gold" else "C", edge, 12)
-        if photo and marker.source != "Manual":
+        if scouting and i in ids and not marker.avoid and not original:
+            pending = marker.needs_scout
+            color = GOLD if pending else AQUA
+            ring(x, y, 11, ink, color, 2)
+            if pending:
+                draw.text((x, y-1), "?", font=font(15, True), anchor="mm", fill=ink)
+            else:
+                draw.line([(x-5, y), (x-1, y+4), (x+5, y-4)], fill=ink, width=3, joint="curve")
+            if photo and not labels:
+                continue
+        elif photo and marker.source != "Manual":
             if not labels or i not in ids:
                 continue
         elif i in ids:

@@ -19,6 +19,7 @@ from expedition.render import (View, currency_text, export_screenshot, fit, map_
                                step_text, step_value, strategy_text)
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, analyze_frame, nearest, translation
+from expedition.terrain import Terrain
 from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, rune_bars
 
 
@@ -930,7 +931,207 @@ class ScreenshotTests(unittest.TestCase):
             place((6,0), (9,0), (12,0))
 
 
+class TerrainTests(unittest.TestCase):
+    def test_tab_outline_and_islands_use_map_coordinates(self):
+        image = np.full((460, 700, 3), (142, 49, 18), np.uint8)
+        edge = (113, 109, 136)
+        border = np.int32([(30, 30), (280, 30), (280, 210), (395, 210),
+                           (395, 30), (660, 30), (660, 420), (30, 420)])
+        cv.polylines(image, [border], True, edge, 2)
+        cv.ellipse(image, (205, 275), (65, 50), 0, 0, 360, edge, 2)
+        image[150:160, 275:285] = (142, 49, 18)
+        t = Terrain.scan(image, (-200, 30), [Marker((240, 110)), Marker((360, 340))], (-125, 150))
+        self.assertEqual(t.source, "Auto")
+        for p in [(-125, 150), (240, 110), (360, 340), (145, 300)]:
+            self.assertTrue(t.allows(p))
+        for p in [(145, 130), (5, 305), (-188, 120), (550, 210)]:
+            self.assertFalse(t.allows(p))
+        self.assertFalse(t.clear((-125, 150), (240, 110)))
+        self.assertTrue(t.clear((-125, 150), (-125, 330)))
+
+    def test_detours_respect_every_link_in_all_modes(self):
+        ground = np.ones((165, 250), np.uint8)
+        ground[:108, 94:132] = 0
+        t = Terrain(ground, (0, 0))
+        start = (24, 50)
+        target = (218, 48)
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                settings = Settings(8, 49, 12, mode, terrain=t)
+                markers = [Marker(target, "Gold" if mode == CHESTS else "Remnant")]
+                r = plan(start, markers, settings, {})
+                self.assertEqual(set(r.choices), {0})
+                self.assertTrue(any(y >= 108 for _, y in r.centers))
+                self.assertEqual(r, evaluate_placements(start, markers, settings, {}, r.centers))
+                for a, b in zip([start, *r.centers], r.centers):
+                    self.assertTrue(t.clear(a, b))
+                    self.assertLessEqual(math.dist(a, b), 49.000001)
+                self.assertEqual(plan(start, markers, replace(settings, count=4), {}).steps, ())
+
+    def test_no_shortcuts_or_blocked_manual_centers_but_blast_can_overlap(self):
+        t = Terrain(np.ones((100, 220), np.uint8), (0, 0))
+        t.ground[:, 75:101] = 0
+        st = Settings(3, 125, 15, terrain=t)
+        markers = [Marker((79, 45), "Gold"), Marker((169, 45), "Chest")]
+        start = (25, 45)
+        with self.assertRaisesRegex(ValueError, "obstacle"):
+            evaluate_placements(start, markers, st, {}, [(80, 45)])
+        with self.assertRaisesRegex(ValueError, "link"):
+            evaluate_placements(start, markers, st, {}, [(140, 45)])
+        result = plan(start, markers, st, {})
+        self.assertEqual(set(result.choices), {0})
+        self.assertTrue(all(x < 75 for x, y in result.centers))
+        with self.assertRaisesRegex(ValueError, "START"):
+            plan((88, 30), markers, st, {})
+
+    def test_unclear_map_bounds_and_saved_manual_edits(self):
+        image = np.full((220, 340, 3), 35, np.uint8)
+        s = Survey([Marker((180, 95))], (100, 80), background=image, origin=(-12, 9))
+        s.scan_terrain()
+        self.assertEqual(s.terrain.source, "Bounds")
+        self.assertFalse(s.terrain.allows((-20, 15)))
+        s.terrain.paint((20, 40), (105, 40), 12, False)
+        s.terrain.paint((66, 40), (66, 40), 6, True)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"map.json"
+            for photo in (True, False):
+                s.save(path, Settings(terrain=s.terrain), include_image=photo)
+                saved, settings = Survey.load(path)
+                self.assertEqual(saved.background is not None, photo)
+                self.assertIs(saved.terrain, settings.terrain)
+                self.assertEqual(saved.terrain.source, "Manual")
+                self.assertEqual(saved.terrain.origin, s.origin)
+                np.testing.assert_array_equal(saved.terrain.ground, s.terrain.ground)
+        s.background = np.pad(image, ((50, 0), (40, 0), (0, 0)))
+        s.origin = (-52, -41)
+        s.scan_terrain()
+        self.assertTrue(s.terrain.allows((66, 40)))
+        self.assertFalse(s.terrain.allows((90, 40)))
+
+
 class ScoutingTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop")
+    def test_scout_button_preserves_pan_and_zoom_through_each_preview_and_finish(self):
+        import tkinter as tk
+        from expedition.app import Planner
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with patch.object(Preferences, "load", return_value=Preferences()), \
+                patch("expedition.app.market_prices", return_value=({}, ())):
+            app = Planner(root)
+        app.mode.set(MID)
+        app.survey = Survey([Marker((1280, 700)), Marker((1430, 810))], (1520, 870))
+        camera = app.view = View(1.7, -1860, -1040)
+        app.refresh()
+        app.find_unread()
+        self.assertEqual(app.view, camera)
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        readings = []
+
+        def capture(stop, automatic):
+            for _ in range(2):
+                yield frame
+                app.poll()
+                readings.append((app.view, app.survey.frames))
+
+        def run(task, work):
+            app.set_busy(task)
+            app.events.put((task, work()))
+
+        with patch.object(app, "worker", side_effect=run), \
+                patch("expedition.capture.held", return_value=False), \
+                patch("expedition.capture.live_frames", side_effect=capture), \
+                patch("expedition.scout.analyze_frame", return_value=(frame, app.survey.landmarks(), [], False)), \
+                patch("expedition.scout.rune_bars", return_value=[Bar(1280, 460, ("Power", "Death"), 0)]):
+            app.scout_current()
+            app.poll()
+        self.assertEqual(readings, [(camera, 1), (camera, 2)])
+        self.assertEqual(app.view, camera)
+        self.assertEqual(scout_status(app.survey.markers), (2, [1]))
+        self.assertIsNone(app.survey.background)
+        self.assertFalse(app.busy)
+
+    def test_scouting_reads_shifted_bar_and_panel_without_rebuilding_the_map(self):
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        panel = [frame[:32, :210, 0]]
+        bar = Bar(1280, 460, ("Cold", "Cyclonic", "Prismatic", "Death", "Tidal", "Moon"), 4)
+        for scale in (1, .75):
+            with self.subTest(scale=scale):
+                markers = [Marker((240*scale, 300*scale)), Marker((310*scale, 400*scale)),
+                           Marker((120*scale, 240*scale), "Chest"), Marker((390*scale, 400*scale), "Gold")]
+                survey = Survey(markers, (410*scale, 230*scale))
+                pixels = survey.background = np.full((480, 640, 3), 34, np.uint8)
+                weights = survey._weight = np.full((480, 640), 70, np.uint8)
+                survey.origin = (-41, 32)
+                survey.last_shift = (28, 63)
+                landmarks = survey.landmarks()
+                ids = names(survey.markers)
+                # The player moved. The new view includes a new remnant, a conflicting
+                # detonator and a shiny reading where the map has a regular chest.
+                icons = [Icon("Remnant", 1280, 700, 1), Icon("Remnant", 1350, 800, 1),
+                         Icon("Gold", 1430, 800, 1), Icon("Remnant", 1300, 280, 1),
+                         Icon("Start", 1700, 820, 1), Icon("Gold", 1160, 640, 1)]
+                sample = frame[:round(1440*scale), :round(2560*scale)]
+                with patch("expedition.scout.analyze_frame", side_effect=[
+                        (frame, icons, [], False), (frame, [], panel, False)]), \
+                        patch("expedition.scout.rune_bars", side_effect=[[bar], []]), \
+                        patch("expedition.scout.ocr_rows", return_value=bar.selected), \
+                        patch("expedition.scout.charge_count") as read_count:
+                    survey.process(sample, scout_only=True)
+                    self.assertEqual(survey.last_bar, 0)
+                    survey.process(sample, scout_only=True)
+                read_count.assert_not_called()
+                self.assertEqual(survey.landmarks(), landmarks)
+                self.assertEqual(names(survey.markers), ids)
+                self.assertIs(survey.background, pixels)
+                self.assertIs(survey._weight, weights)
+                self.assertTrue(np.all(pixels == 34))
+                self.assertEqual((survey.origin, survey.last_shift), ((-41, 32), (28, 63)))
+                self.assertFalse(survey.start_mismatch)
+                self.assertEqual(scout_status(survey.markers), (2, [1]))
+                self.assertEqual(tuple(markers[0].bordered()), ("Tidal",))
+                self.assertEqual(markers[0].source, "OCR")
+                self.assertEqual(markers[0].offers, bar.selected)
+                self.assertEqual(survey.unmatched, [])
+
+    def test_scouting_rejects_ambiguous_frames_and_unrecorded_neighbors(self):
+        s = Survey([Marker((1302, 700)), Marker((1100, 600), "Chest")], (1140, 820))
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        icons = s.landmarks()
+        repeated = icons + [replace(i, x=i.x+450) for i in icons]
+        extra = icons + [Icon("Remnant", 1280, 700, 1)]
+        s.last_bar = 0
+        with patch("expedition.scout.analyze_frame", side_effect=[
+                (frame, repeated, [frame[:32, :210, 0]], False), (frame, extra, [], False)]), \
+                patch("expedition.scout.rune_bars", return_value=[Bar(1280, 460, ("Bond", "Death"), 1)]), \
+                patch("expedition.scout.ocr_rows", return_value=(Reward("Chaos Orb"),)):
+            s.process(frame, scout_only=True)
+            self.assertEqual(s.unmatched, [(Reward("Chaos Orb"),)])
+            self.assertEqual(s.skipped, 1)
+            self.assertIsNone(s.last_bar)
+            s.process(frame, scout_only=True)
+        self.assertIn("No matching remnant", s.scout_note)
+        self.assertIsNone(s.background)
+        self.assertEqual(s.landmarks(), icons)
+        self.assertEqual(s.markers[0], Marker((1302, 700)))
+        self.assertIsNone(s.last_bar)
+
+    def test_scout_badges_stay_on_the_marker_even_with_labels_off(self):
+        s = Survey([Marker((50, 80)), Marker((150, 80), avoid=True)])
+        s.background = np.full((180, 240, 3), 61, np.uint8)
+        args = (240, 180), s, None, 25, View(1, 0, 0)
+        pending = np.asarray(map_image(*args, scouting=True))
+        s.markers[0].frames = ("Opulent",)
+        checked = np.asarray(map_image(*args, scouting=True))
+        changed = np.any(pending != checked, axis=2)
+        self.assertTrue(changed[72:89, 42:59].any())
+        changed[68:93, 38:63] = False
+        self.assertFalse(changed.any())
+        np.testing.assert_array_equal(np.asarray(map_image(*args, scouting=True, original=True)), s.background)
+        np.testing.assert_array_equal(np.asarray(map_image(*args))[:, :90], s.background[:, :90])
+
     def test_translation_rejects_a_single_match(self):
         first = [Icon("Remnant", 3, 9, 1), Icon("Gold", 60, 70, 1)]
         second = [Icon("Remnant", 13, 5, 1), Icon("Gold", 70, 66, 1)]

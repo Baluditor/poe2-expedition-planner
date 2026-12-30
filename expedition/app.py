@@ -19,12 +19,14 @@ from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, chest_points, cu
                      step_value, strategy_text)
 from .rewards import ROOT, market_prices, possibilities, read_reward
 from .scout import Survey, file_frames
+from .terrain_editor import TerrainEditor
 from .vision import tesseract
 
 
 PANEL = "#192431"
 BUTTON = "#2b3c4d"
 RULE = "#334355"
+SCANS = ("Recording", "Importing", "Scouting")
 
 
 def label(parent, text="", color=PAPER, size=10, bold=False, **kw):
@@ -130,6 +132,7 @@ class Planner:
                               ("Open 13-remnant example", self.screenshot_example),
                               ("Open Barren Atoll example", self.example),
                               ("Use map screenshot…", self.choose_map_image),
+                              ("Scout from screenshots / clip…", lambda: self.add_files(scout_only=True)),
                               ("Rescan currency", self.rescan_currency),
                               ("Save map with screenshot…", lambda: self.save(True)),
                               ("Save map data only…", self.save),
@@ -146,15 +149,18 @@ class Planner:
         tools.pack(fill="x", padx=20)
         self.inputs = []
         choice = ttk.Combobox(tools, textvariable=self.mode, values=MODES, state="readonly",
-                              font=("Segoe UI", 10), width=24)
-        choice.pack(side="left", padx=(0, 10))
+                              font=("Segoe UI", 10), width=21)
+        choice.pack(side="left", padx=(0, 4))
         self.choice = choice
         for title, value in [("Charges", self.charges), ("Reach (px)", self.reach), ("Radius (px)", self.radius)]:
-            label(tools, title, MUTED).pack(side="left", padx=(10, 4))
+            label(tools, title, MUTED).pack(side="left", padx=(5, 2))
             e = entry(tools, value, 5)
             e.pack(side="left", ipady=3)
             self.inputs.append(e)
-        button(tools, "Measure", self.measure).pack(side="left", padx=10)
+        button(tools, "Measure", self.measure).pack(side="left", padx=5)
+        self.ground = button(tools, "Terrain", self.edit_terrain)
+        self.ground.configure(padx=8)
+        self.ground.pack(side="left")
         button(tools, "Fit map", self.fit_map).pack(side="right")
         for title, variable in [("Labels", self.labels), ("Circles", self.circles), ("Screenshot", self.terrain)]:
             check(tools, title, variable, self.draw).pack(side="right", padx=(0, 6))
@@ -234,7 +240,7 @@ class Planner:
         self.expand.pack(side="right", padx=3)
         self.canvas = tk.Canvas(board, bg=BG, highlightthickness=1, highlightbackground=RULE)
         self.canvas.pack(fill="both", expand=True)
-        self.canvas.bind("<Configure>", lambda e: self.fit_map())
+        self.canvas.bind("<Configure>", lambda e: self.draw() if self.busy == "Scouting" else self.fit_map())
         self.canvas.bind("<Button-1>", self.press)
         self.canvas.bind("<B1-Motion>", self.move)
         self.canvas.bind("<ButtonRelease-1>", self.release)
@@ -302,7 +308,7 @@ class Planner:
     def settings(self):
         try:
             return Settings(int(self.charges.get()), float(self.reach.get()), float(self.radius.get()),
-                            self.mode.get(), self.profit)
+                            self.mode.get(), self.profit, self.survey.terrain)
         except ValueError:
             raise ValueError("Check charges (1 to 40), reach (1 to 600) and radius (1 to 400).") from None
 
@@ -350,7 +356,8 @@ class Planner:
             picking = self.start_action is not None
             img = map_image((w,h), self.survey, self.route, radius, self.view, self.highlight,
                             self.terrain.get() or self.original or picking, labels=self.labels.get(), focus=self.focus,
-                            circles=self.circles.get(), original=self.original or picking)
+                            circles=self.circles.get(), original=self.original or picking,
+                            scouting=self.mode.get() in PROPAGATION_MODES and self.tab == "Markers")
             self.photo = ImageTk.PhotoImage(img)
             self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
         if self.ruler:
@@ -368,7 +375,7 @@ class Planner:
             return
         total, missing = scout_status(self.survey.markers)
         self.scout_tools.pack(fill="x", before=self.overlay_button.master, pady=(0, 7))
-        self.scout_button.configure(state="disabled" if self.busy else "normal")
+        self.scout_button.configure(state="disabled" if self.busy or not total else "normal")
         self.find_button.configure(text=f"Find next  ({len(missing)})" if missing or not total else "All checked",
                                    state="normal" if missing and not self.busy else "disabled")
 
@@ -380,23 +387,27 @@ class Planner:
         order = [i for i in ids if i in missing]
         index = (order.index(self.highlight)+1) % len(order) if self.highlight in order else 0
         self.highlight = order[index]
-        self.view = None
         self.show_tab("Markers")
         row = next(r for r, i in self.targets.items() if i == self.highlight)
         self.rows.selection_set(row)
         self.rows.see(row)
-        self.tell(f"{ids[self.highlight]} needs a gold border check. Use Scout remnants or double-click to edit.", GOLD)
+        x, y = self.view.screen(self.survey.markers[self.highlight].pos) if self.view else (-1, -1)
+        hint = "Use Scout remnants or double-click to edit."
+        if not (0 <= x < self.canvas.winfo_width() and 0 <= y < self.canvas.winfo_height()):
+            hint = "Choose Fit map to see it, or use Edit."
+        self.tell(f"{ids[self.highlight]} needs a gold border check. {hint}", GOLD)
 
     def scout_current(self):
         if self.busy:
             return
         from .capture import live_frames
-        self.show_tab("Markers")
-        self.tell("Stand near each remnant with Tab open. Tap F7 on the rune bar and again on the rewards. F9 finishes.", GOLD)
-        self.scan("Recording", lambda: live_frames(self.stop, False))
+        self.scan("Scouting", lambda: live_frames(self.stop, False))
+        self.tell("Map locked. With Tab open, tap F7 on the rune bar and again on the rewards. F9 calculates.", GOLD)
 
     def refresh(self):
         survey, route = self.survey, self.route
+        review = survey.terrain and survey.terrain.source == "Bounds"
+        self.ground.configure(text="Terrain ?" if review else "Terrain", fg=GOLD if review else PAPER)
         self.sync_overlay()
         ids = names(survey.markers)
         mode = self.mode.get()
@@ -423,7 +434,8 @@ class Planner:
             self.summary.config(text="Scout the remnants" if missing or not count else "Remnants checked", fg=LILAC)
             sources = sum(any(m.transfers(o) for o in m.offers or (None,))
                           for m in survey.markers if m.kind == "Remnant" and not m.avoid and m.value_ex is None)
-            self.tally.config(text=f"{checked}   •   {sources} with priority runes in gold slots")
+            self.tally.config(text=f"{checked}   •   {sources} with priority runes in gold slots"
+                              + ("\nGold ?   Check border      Green ✓   Checked" if count else ""))
         if len(self.prices) == 1:
             quote_note = "No market quotes yet"
         else:
@@ -431,6 +443,7 @@ class Planner:
         self.price_note.config(text="Change shiny chest weight  ↗" if chests else f"{self.league}   /   {quote_note}  ↗")
         for tab, widget in self.tabs.items():
             widget.configure(bg=BUTTON if tab == self.tab else PANEL, fg=AQUA if tab == self.tab else MUTED)
+        scroll = self.rows.yview()[0] if self.tab == "Markers" and not chests else None
         self.rows.delete(*self.rows.get_children())
         self.targets = {}
         if self.tab == "Route" and route:
@@ -443,8 +456,6 @@ class Planner:
             order = list(ids) + [i for i in range(len(survey.markers)) if i not in ids]
             if chests:
                 order.sort(key=lambda i: survey.markers[i].kind not in CURRENCY)
-            else:
-                order.sort(key=lambda i: i not in missing)
             for i in order:
                 marker = survey.markers[i]
                 chosen = route and i in route.choices
@@ -464,10 +475,16 @@ class Planner:
                         transfers = dict.fromkeys(r for o in marker.offers or (None,) for r in marker.transfers(o))
                         if transfers:
                             text = "★ " + " / ".join(transfers)
-                tag = "scout" if not chests and marker.needs_scout else (
-                    "on" if chosen else "off" if route or i not in ids else "stone")
+                if not chests and marker.needs_scout:
+                    tag = "scout"
+                elif chosen or (not chests and i in ids and not marker.avoid and not route):
+                    tag = "on"
+                else:
+                    tag = "off" if route or i not in ids or marker.avoid else "stone"
                 row = self.rows.insert("", "end", values=(ids.get(i, ""), text, value), tags=(tag,))
                 self.targets[row] = i
+        if scroll is not None:
+            self.rows.yview_moveto(scroll)
         if survey.start is None and (survey.markers or survey.background is not None):
             note = "No detonator found. Choose Set detonator and click its position on the screenshot."
         elif chests and route and route.incidental_remnants:
@@ -485,7 +502,9 @@ class Planner:
                 note = "Mid balances remnant rewards with rune bonuses on later packs. "
             else:
                 note = "Max prioritizes rune bonuses over stack prices. "
-            if missing or not count:
+            if not count:
+                note += "Record the map first or right-click to add a missing remnant."
+            elif missing:
                 note += "Use Scout remnants. Press F7 on the rune bar before opening the reward list, then F7 on the list."
             else:
                 note += "Take Opulent early. Save 7+ runes for later. ★ shows how many packs gain the rune. "
@@ -786,6 +805,23 @@ class Planner:
             self.ruler = []
             self.tell("Click two points on the map. Press Esc to cancel.", GOLD)
 
+    def edit_terrain(self):
+        if self.busy:
+            return
+        if self.survey.terrain is None and self.survey.background is None:
+            self.tell("Load the map screenshot before marking obstacles.", GOLD)
+            return
+        self.stop_placing()
+        self.ruler = self.drag = None
+
+        def apply(terrain):
+            self.survey.terrain = terrain
+            self.invalidate()
+            self.refresh()
+            self.tell("Terrain updated. Calculate again to route around the blocked areas.", AQUA)
+
+        TerrainEditor(self.dialog("Terrain"), self.survey, self.route, self.radius.get(), apply, button, label)
+
     def cancel(self):
         if self.start_action is not None:
             self.stop_placing()
@@ -799,7 +835,7 @@ class Planner:
         if self.focus is not None:
             self.all_steps()
         self.ruler = None
-        if self.busy in ("Recording", "Importing"):
+        if self.busy in SCANS:
             self.stop.set()
             self.solve_after = False
         self.tell("Ready.")
@@ -1029,11 +1065,11 @@ class Planner:
         if task:
             self.stop_placing()
         for w in [self.record, self.add, self.detonator, self.more, self.toggle, self.place, self.undo,
-                  self.paste, self.pricing, *self.inputs]:
+                  self.paste, self.pricing, self.ground, *self.inputs]:
             w.configure(state=state)
         self.choice.configure(state="disabled" if task else "readonly")
         self.solve.configure(state="disabled" if task in ("Calculating", "Pricing", "Screenshot", "Currency") else "normal")
-        self.solve.configure(text="Stop and calculate" if task in ("Recording", "Importing") else "Calculate best route")
+        self.solve.configure(text="Stop and calculate" if task in SCANS else "Calculate best route")
 
     def worker(self, task, function):
         self.set_busy(task)
@@ -1057,11 +1093,18 @@ class Planner:
                   " F9 stops and calculates.", GOLD)
         self.scan("Recording", lambda: live_frames(self.stop, automatic))
 
-    def add_files(self):
+    def add_files(self, *, scout_only=False):
+        if scout_only and (self.mode.get() not in PROPAGATION_MODES or not scout_status(self.survey.markers)[0]):
+            self.tell("Load a map with remnants and select Mid or Max before importing scouting views.", GOLD)
+            return
         paths = filedialog.askopenfilenames(
-            title="Add overlapping map images or a scouting clip",
+            title="Read runes on the recorded map" if scout_only else "Add overlapping map images or a scouting clip",
             filetypes=[("Screenshots and clips", "*.png *.jpg *.jpeg *.bmp *.webp *.mp4 *.mkv *.mov *.avi *.webm")])
         if paths:
+            if scout_only:
+                self.scan("Scouting", lambda: file_frames(paths, self.stop))
+                self.tell("Map locked. Reading runes and rewards from the selected files.", GOLD)
+                return
             if (len(paths) == 1 and Path(paths[0]).suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".webp")
                     and not self.survey.markers and self.survey.start is None):
                 # Preserve the image for manual placement even if the scan finds no icons.
@@ -1115,25 +1158,37 @@ class Planner:
                     raise ValueError("Cannot join this view. Keep the same zoom and include three shared icons.")
             else:
                 survey.set_map_image(obtain())
+            if not self.route or survey.terrain is None:
+                survey.scan_terrain()
             return survey
         self.worker("Screenshot", work)
 
     def scan(self, task, stream):
         self.solve_after = False
+        scout_only = task == "Scouting"
         self.invalidate()
-        self.view = self.highlight = self.ruler = None
+        self.ruler = None
+        if not scout_only:
+            self.view = self.highlight = None
+        else:
+            self.show_tab("Markers")
         def work():
             survey = copy(self.survey)
             survey.markers = [copy(m) for m in survey.markers]
             survey.unmatched = list(survey.unmatched)
+            if scout_only:
+                survey.last_bar = None
+                survey.scout_note = ""
             def preview():
                 snapshot = copy(survey)
                 snapshot.markers = [copy(m) for m in survey.markers]
                 snapshot.unmatched = list(survey.unmatched)
                 self.events.put(("Frame", snapshot))
             for frame in stream():
-                survey.process(frame)
+                survey.process(frame, scout_only=scout_only)
                 preview()
+            if not scout_only and survey.background is not None:
+                survey.scan_terrain()
             return survey
         self.worker(task, work)
 
@@ -1163,16 +1218,23 @@ class Planner:
                     self.tell(self.updates.message())
             elif not self.busy and self.updates.has_update():
                 self.tell(self.updates.message(), AQUA)
-        if self.busy == "Recording" and not self.stop.is_set():
+        if self.busy in ("Recording", "Scouting") and not self.stop.is_set():
             from .capture import foreground, held
             if held(0x78) and foreground():
                 self.calculate()
         while not self.events.empty():
             kind, data = self.events.get()
-            if kind in ("Frame", "Screenshot") and self.read_count and data.charges is not None:
+            if (kind in ("Frame", "Screenshot") and self.busy != "Scouting"
+                    and self.read_count and data.charges is not None):
                 self.charges.set(str(data.charges))
             if kind == "Frame":
                 self.survey = data
+                if self.busy == "Scouting":
+                    self.refresh()
+                    total, missing = scout_status(data.markers)
+                    tip = data.scout_note or "F9 calculates. Esc in the planner finishes scouting."
+                    self.tell(f"Map locked. {total-len(missing)}/{total} checked. {tip}", GOLD)
+                    continue
                 self.view = None
                 self.refresh()
                 self.tell(f"{data.frames} views   /   {data.skipped} without alignment   /   "
@@ -1194,6 +1256,12 @@ class Planner:
                 self.tell(f"Updated currency readings. Added {added} chests. Calculate again to compare routes.", AQUA)
             elif kind == "Screenshot":
                 self.survey = data
+                if self.route:
+                    try:
+                        self.route = self.score_positions(self.route.centers)
+                    except ValueError:
+                        self.invalidate()
+                    self.history.clear()
                 self.terrain.set(True)
                 self.view = self.focus = self.highlight = self.ruler = None
                 self.all_steps()
@@ -1204,14 +1272,20 @@ class Planner:
                 elif self.route:
                     self.tell("Matched the screenshot. Your existing placements and offers were kept.", AQUA)
                 else:
-                    self.tell("Check the start and charge count. Calculate a route or use Place charges.", AQUA)
-            elif kind in ("Importing", "Recording"):
+                    self.tell("Check START, charges and Terrain. Then calculate a route or use Place charges.", AQUA)
+            elif kind in SCANS:
                 self.survey = data
-                self.view = None
+                if kind != "Scouting":
+                    self.view = None
                 self.refresh()
-                counter = f"HUD shows {data.charges} charges." if data.charges else "Check charge count."
-                self.tell(data.error or f"{data.frames} views   /   {data.skipped} without alignment   /   "
-                          f"{data.panels} lists read. {counter} Verify the start, reach and radius.")
+                if kind == "Scouting":
+                    total, missing = scout_status(data.markers)
+                    tip = data.error or data.scout_note or "The recorded map is unchanged."
+                    self.tell(f"Scouting finished. {total-len(missing)}/{total} checked. {tip}")
+                else:
+                    counter = f"HUD shows {data.charges} charges." if data.charges else "Check charge count."
+                    self.tell(data.error or f"{data.frames} views   /   {data.skipped} without alignment   /   "
+                              f"{data.panels} lists read. {counter} Verify the start, reach and radius.")
                 if self.solve_after:
                     self.calculate()
             elif kind == "Calculating":
@@ -1222,7 +1296,9 @@ class Planner:
                     self.history.append(self.route)
                 if not kept:
                     self.route = candidate
-                self.highlight = self.view = self.focus = None
+                self.highlight = self.focus = None
+                if self.mode.get() == CHESTS:
+                    self.view = None
                 self.show_tab("Route")
                 if not self.route.steps:
                     self.tell("No scoring target in reach. Check the settings, exclusions and reward values.", GOLD)
@@ -1238,7 +1314,10 @@ class Planner:
                             result = "This route has no rune transfers."
                         else:
                             result = "Kept your previous route." if kept else f"Best route found for {self.mode.get()}."
-                    self.tell(result+" Verify the start, distances and terrain in game.", AQUA)
+                    if self.survey.terrain and self.survey.terrain.source == "Bounds":
+                        self.tell(result+" No clear map outline. Mark obstacles in Terrain before placing charges.", GOLD)
+                    else:
+                        self.tell(result+" Verify the start, distances and terrain in game.", AQUA)
             elif kind == "Pricing":
                 self.reprice(data)
                 self.refresh()
@@ -1262,7 +1341,7 @@ class Planner:
         self.history = [self.score_positions(p.centers) if p else None for p in self.history]
 
     def calculate(self):
-        if self.busy in ("Recording", "Importing"):
+        if self.busy in SCANS:
             self.solve_after = True
             self.stop.set()
             self.tell("Finishing the current view before calculating.", GOLD)
@@ -1421,7 +1500,10 @@ class Planner:
         self.view = None
         if survey.saved_centers:
             self.change_positions(survey.saved_centers, remember=False)
-            self.tell(f"Saved placements shown in {settings.mode}. Choose a strategy and calculate to compare routes.")
+            if self.route:
+                self.tell(f"Saved placements shown in {settings.mode}. Choose a strategy and calculate to compare routes.")
+            else:
+                self.tell(self.status.cget("text") + " Calculate a new route.", GOLD)
             return
         self.refresh()
         self.tell(f"Opened {Path(path).name}. Calculate to compare routes.")
@@ -1468,11 +1550,14 @@ class Planner:
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
+            "Terrain shows blocked areas in red. Drag to block ground and right-drag to reopen it. "
+            "Terrain ? means the outline was unclear. Check the edges before calculating.\n\n"
             "Chest only scores regular chests and shiny chests. A shiny chest counts as 3.5 regular ones "
             "by default. Change the weight in Profit & prices.\n\n"
             "Mid juiced propagation weighs remnant stacks and rune bonuses together. Max juiced "
             "propagation favors spreading runes. Both protect stacks worth a Divine Orb or more.\n\n"
-            "Use Scout remnants to continue the current map. Tap F7 near a remnant before opening "
+            "Scout remnants keeps the map and zoom fixed. Gold ? means check the border. Green ✓ means checked. "
+            "Tap F7 near a remnant before opening "
             "the reward list, then again with it open. Find next highlights missing gold border data. "
             "Double-click to correct borders and rune counts. Use Clear after reroll, then rescan.\n\n"
             "Start with Opulent, then Power, Death or Bond. Time, Oath and Rebirth come next. "

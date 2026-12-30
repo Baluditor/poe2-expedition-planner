@@ -2,19 +2,19 @@
 
 If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What's new in 1.7
+## What's fixed in 1.7.1
 
-Choose one of three routes on the same map.
+All three modes now check the Tab map boundary and obstacles when placing charges. The planner looks for detours around blocked ground and checks the links between charges. A blast circle can still overlap an obstacle.
 
-- **Chest only** is the default. A shiny currency chest counts as 3.5 regular chests. The planner warns you if a blast also catches a remnant. Mark it **Avoid** to keep it out of the route.
-- **Mid juiced propagation** balances the value of reward stacks against bonuses on later packs.
-- **Max juiced propagation** aims to spread Opulent, Power, Death and Bond early so they reach as many later packs as possible. Remnants with seven or more runes get extra weight as recipients.
+Open **Terrain** to review the red blocked areas. Drag to block ground and right-drag to reopen it. Click **Apply** and calculate again. **Terrain ?** means the outline was unclear, so check the edges and mark any obstacles by hand. Both map save options keep your edits.
 
-For Mid and Max, choose **Scout remnants** to continue your current map. With Tab open, press **F7** on the rune bar and again with the reward list open. Press **F9** to calculate. **Find next** highlights unchecked remnants. Double-click to correct the gold borders or rune count.
+**Scout remnants** keeps your recorded screenshot, zoom, pan, detonator and marker positions fixed. Remnants keep their numbers and their place in the list as you scout them.
 
-Both modes count a rune only once per pack. They flag stacks worth at least one Divine Orb and suggest when to keep or reroll a remnant. The profit totals are estimates. Check the prices and costs in **Profit & prices**.
+1. Choose Mid or Max and click **Scout remnants**. For saved captures, choose **Map menu → Scout from screenshots / clip**.
+2. With the centered Tab map open, press **F7** on the rune bar and again on the reward list. In **Markers**, a gold question mark means the border needs checking. A green check means the marker is accounted for.
+3. Press **F9** to calculate, or **Esc** in the planner to stop scouting. **Find next** highlights an unchecked remnant without moving your view. Use **Fit map** to recenter.
 
-Older maps open in the closest new mode. Recalculate to compare routes. The [in-game overlay](https://github.com/Baluditor/poe2-expedition-planner#follow-your-route-in-poe-2) still opens with **F6**.
+If a remnant is missing, right-click to add it after scouting. **Add screenshots / clip** still extends your map. **Record new map** starts over.
 
 ## First installation
 

@@ -14,6 +14,7 @@ from .planner import CHESTS, HIGH, MID, Marker, Settings, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
 from .scout import Survey
+from .terrain import Terrain
 from .vision import charge_count, ocr_rows, tesseract
 
 
@@ -25,6 +26,12 @@ def self_test(root):
     assert str(app.overlay_button["state"]) == "disabled"
     assert app.mode.get() == app.defaults.mode
     assert tuple(app.choice["values"]) == (CHESTS, MID, HIGH)
+    assert app.ground.cget("text") == "Terrain"
+    ground = Terrain(np.ones((100, 160), np.uint8), (0, 0))
+    ground.paint((75, 0), (75, 75), 8, False)
+    target = Marker((140, 50), "Gold")
+    detour = plan((12, 45), [target], Settings(7, 45, 10, terrain=ground), {})
+    assert detour.score == 3.5 and any(y > 75 for x, y in detour.centers)
     app.detonator.invoke()
     assert app.start_action == "manual"
     app.set_detonator((15, 24))

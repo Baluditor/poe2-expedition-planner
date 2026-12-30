@@ -1,9 +1,10 @@
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 from .catalog import DEFAULTS
 from .rewards import Reward
+from .terrain import Detours, Terrain
 
 
 Point = tuple[float, float]
@@ -114,6 +115,7 @@ class Settings:
     radius: float = 40
     mode: str = CHESTS
     profit: Profit = Profit()
+    terrain: Terrain | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if self.mode in LEGACY_MODES:
@@ -351,6 +353,11 @@ def evaluate_placements(start, markers, settings, prices, centers):
         if not math.isfinite(distance) or distance > settings.reach + 1e-6:
             origin = f"charge {number-1}" if number > 1 else "the start"
             raise ValueError(f"Charge {number} is {distance:.1f} px from {origin}. Reach is {settings.reach:g} px.")
+        if settings.terrain:
+            if not settings.terrain.allows(center):
+                raise ValueError(f"Charge {number} is outside the map or on an obstacle. Check Terrain.")
+            if not settings.terrain.clear(previous, center):
+                raise ValueError(f"The link to charge {number} crosses blocked ground. Check Terrain.")
         hits = tuple(i for i, marker in enumerate(markers) if i not in seen
                      and math.dist(center, marker.pos) <= settings.radius + 1e-7)
         if any(markers[i].avoid for i in hits):
@@ -410,6 +417,8 @@ def _centers(start, targets, radius):
 def plan(start: Point, markers: list[Marker], settings: Settings, prices, width=420):
     if start is None:
         raise ValueError("Choose Set detonator and click the starting point on the map.")
+    if settings.terrain and not settings.terrain.allows(start):
+        raise ValueError("START is in a blocked area. Check the detonator or correct Terrain.")
     if settings.mode == CHESTS:
         # Only currency chests and exclusions can affect placement or break ties.
         targets = [m for m in markers if m.kind in CURRENCY or m.avoid]
@@ -446,22 +455,33 @@ def _search(start, markers, settings, prices, width):
         if d > radius:
             nodes.append((x+(start[0]-x)*radius/d, y+(start[1]-y)*radius/d))
         nodes.extend(_intersections(start, reach, (x, y), radius))
+    terrain = settings.terrain
+    exclusions = [m.pos for m in markers if m.avoid]
+    def blocked(point):
+        return any(math.dist(point, m) <= radius+1e-7 for m in exclusions)
+    if terrain:
+        nodes = [point for point in dict.fromkeys(nodes) if terrain.allows(point) and not blocked(point)]
     masks = [coverage(pos) for pos in nodes]
     nodes.append(start)
+    detours = Detours(terrain, nodes, start, reach, budget, blocked) if terrain else None
 
-    @lru_cache(maxsize=15000)
+    @lru_cache(maxsize=60000 if terrain else 15000)
     def connection(a, b):
         p, q = nodes[a], nodes[b]
         cost = max(1, math.ceil(math.dist(p, q)/reach - 1e-10))
         if cost > budget:
             return ()
         line = []
+        previous = p
         for j in range(1, cost+1):
-            pos = (p[0]+(q[0]-p[0])*j/cost, p[1]+(q[1]-p[1])*j/cost)
+            pos = q if j == cost else (p[0]+(q[0]-p[0])*j/cost, p[1]+(q[1]-p[1])*j/cost)
             mask = masks[b] if j == cost else coverage(pos)
+            if terrain and (forbidden & mask or not terrain.clear(previous, pos)):
+                return tuple((point, coverage(point)) for point in detours.path(a, b))
             if forbidden & mask:
                 return ()
             line.append((pos, mask))
+            previous = pos
         return tuple(line)
 
     @lru_cache(maxsize=24000)
@@ -645,6 +665,12 @@ def _fit_extra_loot(start, markers, settings, prices, route):
     return route
 
 
+def _legal_move(settings, points, index, point):
+    terrain = settings.terrain
+    return not terrain or (terrain.clear(points[index-1], point) and
+                           (index+1 == len(points) or terrain.clear(point, points[index+1])))
+
+
 def _improve_clearance(start, markers, settings, route):
     """Give tight placements a little room for rounding on the game map."""
     centers = [start, *route.centers]
@@ -667,7 +693,7 @@ def _improve_clearance(start, markers, settings, route):
                 for dy in (-delta, 0, delta):
                     point = (x+dx, y+dy)
                     gap = clearance(point)
-                    if gap > margin and not any(first.get(i, math.inf) > k and
+                    if gap > margin and _legal_move(settings, centers, k, point) and not any(first.get(i, math.inf) > k and
                             math.dist(point, m.pos) <= settings.radius+1e-7
                             for i, m in enumerate(markers)):
                         centers[k], margin = point, gap
@@ -719,6 +745,8 @@ def _extra_currency(start, markers, settings, prices, result):
         for point in candidates:
             if any(math.dist(point, p) > r+1e-7 for p,r in limits):
                 continue
+            if not _legal_move(settings, [start, *centers], j+1, point):
+                continue
             gain = tuple(i for i in extras if math.dist(markers[i].pos, point) <= radius+1e-7)
             if not gain or any((m.avoid or (m.kind in PACKS and first.get(i, j) > j))
                                and math.dist(m.pos, point) <= radius+1e-7 for i,m in enumerate(markers)):
@@ -760,6 +788,8 @@ def _center_hits(start, steps, settings, markers):
                 if math.dist(p, points[k-1]) > settings.reach:
                     continue
                 if k < len(steps) and math.dist(p, points[k+1]) > settings.reach:
+                    continue
+                if not _legal_move(settings, points, k, p):
                     continue
                 if any((math.dist(m.pos, p) <= settings.radius+1e-7) != (first.get(i) == k)
                        for i, m in enumerate(markers) if first.get(i, math.inf) >= k):

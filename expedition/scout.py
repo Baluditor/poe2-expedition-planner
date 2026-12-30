@@ -4,7 +4,7 @@ import math
 import statistics
 import subprocess
 from collections import defaultdict
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import cv2 as cv
@@ -12,7 +12,9 @@ import numpy as np
 
 from .mosaic import map_bounds, map_piece, stitch
 from .planner import CURRENCY, KINDS, RUNE_WEIGHT, Marker, Profit, Settings
+from .render import View
 from .rewards import Reward
+from .terrain import Terrain
 from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, rune_bars
 
 
@@ -44,6 +46,32 @@ def translation(known, visible):
         if any(len(s) >= 2 and math.dist(shift, s[0][:2]) > 6 for s in shifts):
             return None
     return shift
+
+
+def match_landmarks(known, visible, pixel_scale, minimum=3):
+    """Map recorded points to the normalized game frame. Reject ambiguous matches."""
+    # Full frames use 1440p map units. Snipped maps can have native pixel coordinates.
+    best, views = minimum, []
+    for scale in dict.fromkeys((1, 1 / pixel_scale)):
+        for group in shift_votes(visible, known, scale):
+            if len(group) < best:
+                continue
+            count = min(len({row[3] for row in group}), len({row[4] for row in group}))
+            if count < best:
+                continue
+            dx, dy = (statistics.median(row[k] for row in group) for k in (0, 1))
+            if count > best:
+                best, views = count, []
+            views.append(View(scale, dx, dy))
+    if not views:
+        return None
+    first = views[0]
+    for view in views[1:]:
+        for icon in known:
+            point = icon.x, icon.y
+            if math.dist(first.screen(point), view.screen(point)) > 6:
+                return None
+    return first
 
 
 def estimate_bar_position(bar, width, zoom=1.0):
@@ -104,8 +132,16 @@ class Survey:
     map_zoom: float = 1.0
     last_bar: int | None = None
     error: str = ""
+    scout_note: str = ""
     _previous_panel: bytes = b""
     _last_offers: tuple[Reward, ...] = ()
+    terrain: Terrain | None = None
+
+    def scan_terrain(self):
+        previous = self.terrain
+        self.terrain = Terrain.scan(self.background, self.origin, self.markers, self.start)
+        if previous and previous.source == "Manual" and self.terrain:
+            self.terrain.retain_edits(previous)
 
     def landmarks(self):
         icons = [Icon(m.kind, *m.pos, 1) for m in self.markers]
@@ -160,7 +196,7 @@ class Survey:
         self.start_mismatch = bool(observed and self.start and math.dist(self.start, observed) > 15)
         if self.start is None:
             self.start = observed
-        # A dedicated background replaces the view. Scouting frames use the mosaic.
+        # A dedicated background replaces the view. Only map recording extends the mosaic.
         self.background = self._weight = None
         self._background(picture, shift, 10000, native_crop, [], icons)
 
@@ -198,8 +234,30 @@ class Survey:
             self.panels += bool(self._last_offers)
         return self._last_offers
 
-    def process(self, frame):
+    def _record_view(self, frame, icons, rows, native_crop, bars, prior):
+        shift = translation(prior, icons) if prior else (0, 0)
+        aligned = shift is not None and (len(icons) >= 2 or any(i.kind == "Remnant" for i in icons))
+        if not prior and len(icons) == 1 and icons[0].kind in CURRENCY:
+            aligned = True
+        if not aligned:
+            return None
+        self.last_shift = shift
+        if not native_crop and self.charges is None and self.frames - self.skipped <= 3:
+            self.charges = charge_count(frame)
+        known = len(self.markers)
+        had_start = self.start is not None
+        self.merge(icons, shift)
+        if not rows:
+            added = [m.pos for m in self.markers[known:]]
+            if self.start and not had_start:
+                added.append(self.start)
+            self._background(frame, shift, len(icons) - 5*len(bars), native_crop, bars, icons, added)
+        return View(1, -shift[0], -shift[1])
+
+    def process(self, frame, *, scout_only=False):
         self.frames += 1
+        self.scout_note = ""
+        height = frame.shape[0] if scout_only else None
         frame, icons, rows, native_crop = analyze_frame(frame)
         w = frame.shape[1]
         offers = self._read_panel(rows)
@@ -210,34 +268,42 @@ class Survey:
                 abs(icon.y-bar.y) <= 32 and abs(icon.x-bar.x) <= 38*len(bar.slots)
                 for bar in bars)]
         prior = self.landmarks()
-        shift = translation(prior, icons) if prior else (0, 0)
-        aligned = shift is not None and (len(icons) >= 2 or any(i.kind == "Remnant" for i in icons))
-        if not prior and len(icons) == 1 and icons[0].kind in CURRENCY:
-            aligned = True
-        if aligned:
-            self.last_shift = shift
-            if not native_crop and self.charges is None and self.frames - self.skipped <= 3:
-                self.charges = charge_count(frame)
-            known = len(self.markers)
-            had_start = self.start is not None
-            self.merge(icons, shift)
-            if not rows:
-                added = [m.pos for m in self.markers[known:]]
-                if self.start and not had_start:
-                    added.append(self.start)
-                self._background(frame, shift, len(icons) - 5*len(bars), native_crop, bars, icons, added)
+        minimum = 2 if len(prior) == 2 else 3
+        if scout_only:
+            # Project observations back onto the fixed map. Never add, move or reclassify landmarks.
+            pixel_scale = height / frame.shape[0]
+            view = match_landmarks(prior, icons, pixel_scale, minimum)
         else:
+            view = self._record_view(frame, icons, rows, native_crop, bars, prior)
+        if view is None:
             self.skipped += 1
+            if scout_only and (not rows or len(icons) >= minimum):
+                self.last_bar = None
+                self.scout_note = "No map match. Use the same Tab zoom and show three recorded icons."
             if not offers and not rows:
                 self.last_bar = None
                 return
-            shift = self.last_shift
+
+        def locate(x, y, limit):
+            index = nearest(self.markers, view.world(x, y), limit / view.scale)
+            if scout_only and index is not None:
+                # An unrecorded remnant may be closer than the nearest saved one.
+                distance = math.dist(view.screen(self.markers[index].pos), (x, y))
+                if any(i.kind == "Remnant" and math.hypot(i.x-x, i.y-y) + 8 < distance for i in icons):
+                    return None
+            return index
+
         candidates = []
-        if aligned:
+        missing_bar = False
+        if view is not None:
             for bar in bars:
                 x, y = estimate_bar_position(bar, w, self.map_zoom)
-                index = nearest(self.markers, (x+shift[0], y+shift[1]))
+                distance = math.hypot(x-w/2, y-700)
+                index = locate(x, y, 32)
                 if index is None:
+                    if scout_only and distance < 52:
+                        missing_bar = True
+                        self.scout_note = "No matching remnant. Check the marker or add it manually."
                     continue
                 m = self.markers[index]
                 if len(bar.slots) >= len(m.slots):
@@ -247,17 +313,19 @@ class Survey:
                         m.slots = bar.slots
                     if bar.crown >= 0 and (m.second_crown < 0 or bar.second_crown >= 0):
                         m.crown, m.second_crown = bar.crown, bar.second_crown
-                candidates.append((math.hypot(x-w/2, y-700), index, bar.selected))
+                candidates.append((distance, index, bar.selected))
         if offers:
             if native_crop:
                 target = None
-            elif not aligned:
+            elif view is None:
                 target = self.last_bar
             else:
-                target = nearest(self.markers, (w/2+shift[0], 700+shift[1]), 55)
+                target = locate(w/2, 700, 55)
                 matching = {i for _, i, selected in candidates if any(o in offers for o in selected)}
                 if len(matching) == 1:
                     target = matching.pop()
+                elif missing_bar:
+                    target = None
                 elif len(candidates) == 1 and candidates[0][0] <= 65:
                     target = candidates[0][1]
                 elif candidates and target not in {i for _, i, _ in candidates}:
@@ -278,13 +346,17 @@ class Survey:
                     self.unmatched.remove(offers)
         if not rows:
             nearby = sorted((d, i) for d, i, _ in candidates if d < 52)
-            self.last_bar = nearby[0][1] if nearby and (
+            self.last_bar = nearby[0][1] if not missing_bar and nearby and (
                 len(nearby) == 1 or nearby[1][0] > nearby[0][0]+8) else None
 
     def save(self, path, settings, route=None, include_image=False):
-        data = {"version": 1, "start": self.start, "settings": asdict(settings),
+        options = asdict(replace(settings, terrain=None))
+        del options["terrain"]
+        data = {"version": 1, "start": self.start, "settings": options,
                 "markers": [asdict(m) for m in self.markers],
                 "unmatched": [[asdict(o) for o in group] for group in self.unmatched]}
+        if self.terrain:
+            data["terrain"] = self.terrain.save()
         if route:
             data["centers"] = route.centers
         if include_image and self.background is not None:
@@ -363,7 +435,12 @@ class Survey:
                     survey.origin = (x+a, y+b)
                     survey.composite = True
         survey.saved_centers = tuple(point(p) for p in data.get("centers", []))
+        if "terrain" in data:
+            survey.terrain = Terrain.load(data["terrain"])
+        elif survey.background is not None:
+            survey.scan_terrain()
         settings = data["settings"]
+        settings["terrain"] = survey.terrain
         settings["profit"] = Profit(**settings["profit"]) if "profit" in settings else default_profit
         return survey, Settings(**settings)
 

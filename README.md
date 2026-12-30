@@ -29,6 +29,16 @@ Click **Try a 13-remnant route** to practice without opening the game.
 
 Press **F11** for a larger map. Click a number to inspect a step. Drag a charge to move it. **Ctrl+Z** undoes a move. Choose **Map menu → Export placements on screenshot** for one PNG.
 
+## Check the terrain
+
+The planner reads the pale Tab map outline and looks for enclosed obstacles. Open **Terrain** to see blocked ground in red. If the button says **Terrain ?**, the outline was unclear. The planner only knows the screenshot bounds and gaps between images until you mark obstacles.
+
+- Drag to block an area. Right-drag to reopen it. The brush button cycles through four sizes. Scroll to zoom and drag with the middle mouse button to pan.
+- Use **Undo** to reverse a stroke, **Scan again** to read the screenshot again or **Clear blocks** to start with the whole image open. **Cancel** discards your changes.
+- Click **Apply**, then **Calculate best route**. Both save options keep your terrain edits. Scouting leaves them in place.
+
+All three modes check charge centers and connecting lines, including steps that only connect two targets. A blast circle can overlap blocked terrain. If a saved route crosses a blocked area, the planner keeps your map and asks you to recalculate. The outline is an estimate, so check the preview in game.
+
 ## Follow your route in PoE 2
 
 Leave the planner running with a calculated or hand-placed route. Use windowed or borderless mode in PoE 2. Choose **Show in game** in the planner or press **F6** in the game. You'll see the numbered route in a small panel.
@@ -61,10 +71,14 @@ When you open an older map or saved preference, chest and Low strategies open as
 
 ## Scout for Mid and Max
 
-1. Choose a propagation mode. If you've already loaded the map, click **Scout remnants** to keep it. **Record new map** starts over.
+1. Finish recording your map. To stop without calculating, press **Esc** in the planner. Choose Mid or Max, pan and zoom to the view you want, then click **Scout remnants**. Your screenshot, zoom, marker positions and remnant numbers stay fixed as you move in game.
 2. With the centered Tab map open, stand by each remnant. Move the cursor off the rune bar and press **F7**. Open the English reward list and press **F7** again. The first shot shows which slots have a gold border. The second lets the planner compare recipes and prices.
-3. Press **F9** to calculate or **Esc** to finish scouting without calculating. **Find next** highlights a remnant whose borders still need checking. If you skip some, the result is a partial estimate. A checked border alone doesn't confirm a market price.
+3. Check the **Markers** tab. A gold question mark means the border still needs checking. A green check means the marker is accounted for. The symbols work with **Labels** off. Press **F9** to calculate or **Esc** in the planner to finish scouting. **Find next** highlights an unchecked remnant without moving the map. Use **Fit map** to see a marker outside your current view.
 4. Double-click a remnant to correct up to two gold slots, counting from the left. You can also enter a priority rune by name, set **Rune count** or select **Confirmed no gold borders**. **Use scan** restores the detected slots. Right-click and choose **Add runic monster** for a separate flag. Count each pack once.
+
+To scout from saved captures, choose **Map menu → Scout from screenshots / clip**. Keep the same in-game map zoom and include at least three shared icons. The planner leaves uncertain readings unassigned. If a remnant is missing, finish scouting, right-click to add it and scout again. Use **Add screenshots / clip** to extend the map or **Record new map** to start over.
+
+If you skip some borders, the result is a partial estimate. A checked border alone doesn't confirm a market price.
 
 The [guide's route example](https://www.youtube.com/watch?v=xzfxFLZ2pCQ&t=561s) puts Opulent early, then Power, Death and Bond. Time, Oath and Rebirth come next. Save big remnants for the end so they benefit from the earlier runes. [Only gold-bordered slots transfer a rune](https://poe.gnejs.app/poe2/expedition/runes). A gold icon alone doesn't qualify.
 
