@@ -8,7 +8,7 @@
     "count": 21,
     "reach": 112,
     "radius": 40,
-    "mode": "Max profit"
+    "mode": "Max juiced propagation"
   },
   "markers": [
     {
@@ -134,9 +134,33 @@
         545.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Wisdom",
+        "Momentum",
+        "Protective",
+        "Moon",
+        "Power",
+        "Oath",
+        "Sky",
+        "Tidal"
+      ],
+      "crown": 7,
+      "offers": [
+        {
+          "name": "Serle's Triumph",
+          "count": 1,
+          "runes": [
+            "Wisdom",
+            "Momentum",
+            "Protective",
+            "Moon",
+            "Power",
+            "Oath",
+            "Sky",
+            "Tidal"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -147,9 +171,31 @@
         233.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Soul",
+        "Fire",
+        "Enrage",
+        "Life",
+        "Power",
+        "Wisdom",
+        "Earth"
+      ],
+      "crown": 1,
+      "offers": [
+        {
+          "name": "Passion of Aldur",
+          "count": 1,
+          "runes": [
+            "Soul",
+            "Fire",
+            "Enrage",
+            "Life",
+            "Power",
+            "Wisdom",
+            "Earth"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -160,9 +206,35 @@
         511.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Cyclonic",
+        "Arcane",
+        "Vision",
+        "Rebirth",
+        "Cyclonic",
+        "Lightning",
+        "Prismatic",
+        "Electrocuting",
+        "Power"
+      ],
+      "crown": 6,
+      "offers": [
+        {
+          "name": "Orb of Annulment",
+          "count": 3,
+          "runes": [
+            "Cyclonic",
+            "Arcane",
+            "Vision",
+            "Rebirth",
+            "Cyclonic",
+            "Lightning",
+            "Prismatic",
+            "Electrocuting",
+            "Power"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -187,13 +259,24 @@
       ],
       "kind": "Remnant",
       "slots": [
-        "",
-        "",
-        "",
-        ""
+        "Oath",
+        "Cyclonic",
+        "Life",
+        "Moon"
       ],
-      "crown": -1,
-      "offers": [],
+      "crown": 1,
+      "offers": [
+        {
+          "name": "Greater Regal Orb",
+          "count": 1,
+          "runes": [
+            "Oath",
+            "Cyclonic",
+            "Life",
+            "Moon"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -204,9 +287,27 @@
         346.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Adaptive",
+        "Death",
+        "Sky",
+        "Oath",
+        "Celestial"
+      ],
+      "crown": 1,
+      "offers": [
+        {
+          "name": "Perfect Orb of Transmutation",
+          "count": 1,
+          "runes": [
+            "Adaptive",
+            "Death",
+            "Sky",
+            "Oath",
+            "Celestial"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -218,12 +319,22 @@
       ],
       "kind": "Remnant",
       "slots": [
-        "",
-        "",
-        ""
+        "Adaptive",
+        "Rebirth",
+        "Prismatic"
       ],
-      "crown": -1,
-      "offers": [],
+      "crown": 1,
+      "offers": [
+        {
+          "name": "Orb of Alchemy",
+          "count": 1,
+          "runes": [
+            "Adaptive",
+            "Rebirth",
+            "Prismatic"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -234,8 +345,13 @@
         785.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
+      "slots": [
+        "Tempest",
+        "Celestial",
+        "Protective",
+        "Ward"
+      ],
+      "crown": 3,
       "offers": [
         {
           "name": "Skyfall",
@@ -258,16 +374,32 @@
         565.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
+      "slots": [
+        "Adaptive",
+        "Sky",
+        "Oath",
+        "Enrage",
+        "Earth",
+        "Power",
+        "Tempest",
+        "Life",
+        "Gasp"
+      ],
+      "crown": 6,
       "offers": [
         {
-          "name": "Armourer's Scrap",
-          "count": 6,
+          "name": "Perfect Chaos Orb",
+          "count": 3,
           "runes": [
-            "Moon",
             "Adaptive",
-            "Cold"
+            "Sky",
+            "Oath",
+            "Enrage",
+            "Earth",
+            "Power",
+            "Tempest",
+            "Life",
+            "Gasp"
           ]
         }
       ],
@@ -295,12 +427,26 @@
       ],
       "kind": "Remnant",
       "slots": [
-        "",
-        "",
-        ""
+        "Adaptive",
+        "Oath",
+        "Death",
+        "Rebirth",
+        "Tempest"
       ],
-      "crown": -1,
-      "offers": [],
+      "crown": 1,
+      "offers": [
+        {
+          "name": "Chaos Orb",
+          "count": 3,
+          "runes": [
+            "Adaptive",
+            "Oath",
+            "Death",
+            "Rebirth",
+            "Tempest"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -324,9 +470,25 @@
         722.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Arcane",
+        "Bloodletting",
+        "Celestial",
+        "Opulent"
+      ],
+      "crown": 3,
+      "offers": [
+        {
+          "name": "Ancient Rune of Witchcraft",
+          "count": 1,
+          "runes": [
+            "Arcane",
+            "Bloodletting",
+            "Celestial",
+            "Opulent"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -350,8 +512,14 @@
         784.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
+      "slots": [
+        "Rebirth",
+        "Arcane",
+        "Electrocuting",
+        "Adaptive",
+        "Bond"
+      ],
+      "crown": 4,
       "offers": [
         {
           "name": "Greater Orb of Augmentation",
@@ -453,9 +621,25 @@
         451.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Death",
+        "Soul",
+        "Power",
+        "Life"
+      ],
+      "crown": 2,
+      "offers": [
+        {
+          "name": "Divine Orb",
+          "count": 1,
+          "runes": [
+            "Death",
+            "Soul",
+            "Power",
+            "Life"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false
@@ -466,9 +650,27 @@
         443.0
       ],
       "kind": "Remnant",
-      "slots": [],
-      "crown": -1,
-      "offers": [],
+      "slots": [
+        "Bloodletting",
+        "Cold",
+        "Toxic",
+        "Time",
+        "Gasp"
+      ],
+      "crown": 3,
+      "offers": [
+        {
+          "name": "Courtesan Mannan's Rune of Cruelty",
+          "count": 1,
+          "runes": [
+            "Bloodletting",
+            "Cold",
+            "Toxic",
+            "Time",
+            "Gasp"
+          ]
+        }
+      ],
       "source": "Example",
       "override": null,
       "avoid": false

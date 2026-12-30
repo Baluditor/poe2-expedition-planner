@@ -12,8 +12,8 @@ import cv2 as cv
 import numpy as np
 
 from expedition.overlay import F6, F7, F9, HOME, SHIFT, GameOverlay, match_view, pin_view, render_overlay
-from expedition.planner import (CHESTS, HIGH, MID, LOW, PROFIT, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
-                                count_bound, currency_counts, evaluate_placements, pick, plan)
+from expedition.planner import (CHESTS, HIGH, MID, MODES, Marker, Profit, Settings, _extra_currency, _fit_extra_loot,
+                                currency_counts, evaluate_placements, pick, plan, scout_status)
 from expedition.preferences import Preferences
 from expedition.render import (View, currency_text, export_screenshot, fit, map_image, names, rune_note,
                                step_text, step_value, strategy_text)
@@ -183,70 +183,38 @@ class RoutingTests(unittest.TestCase):
     def test_barren_atoll(self):
         s, settings = Survey.load(ROOT / "barren_atoll.json")
         self.assertEqual(len(names(s.markers)), 7)
-        prices = {"chillingflux": 18}
-        result = plan(s.start, s.markers, replace(settings, mode="Most remnants"), prices)
+        self.assertEqual(settings.mode, MID)
+        result = plan(s.start, s.markers, settings, {"chillingflux": 18})
         self.check_route(s.start, s.markers, settings, result)
         self.assertEqual((len(result.steps), result.remnants), (15, 6))
-        self.assertEqual(result.remnants, count_bound(s.start, s.markers, settings))
-        self.assertEqual(count_bound(s.start, s.markers, Settings(17)), 6)
-        self.assertEqual(count_bound(s.start, s.markers, Settings(18)), 7)
         self.assertEqual(result.priced_total, 18)
-        self.assertEqual(settings.mode, PROFIT)
-        best = plan(s.start, s.markers, settings, prices)
-        self.check_route(s.start, s.markers, settings, best)
-        baseline = evaluate_placements(s.start, s.markers, settings, prices, result.centers)
-        self.assertGreater(best.net_profit, baseline.net_profit)
-        self.assertEqual(currency_counts(s.markers, best)["Gold"], (3, 3))
+        self.assertGreater(result.net_profit, result.priced_total)
 
     def test_screenshot_route_priorities(self):
         s, settings = Survey.load(ROOT / "example.json")
-        for mode in ("Most remnants", "Most currency"):
-            st = Settings(settings.count, settings.reach, settings.radius, mode)
+        for mode in (MID, HIGH):
+            st = replace(settings, mode=mode)
             route = plan(s.start, s.markers, st, {})
             self.check_route(s.start, s.markers, st, route)
-            counts = currency_counts(s.markers, route)
-            self.assertEqual(counts["Gold"], (2, 2))
-            if mode == "Most remnants":
-                self.assertEqual(route.remnants, 13)
-                self.assertGreaterEqual(counts["Chest"][0], 7)
-            else:
-                self.assertEqual(counts["Chest"], (11, 11))
-                self.assertGreaterEqual(route.remnants, 9)
+            self.assertEqual(currency_counts(s.markers, route)["Gold"], (2, 2))
+            self.assertEqual(route.remnants, 13)
             rounded = [tuple(round(x) for x in center) for center in route.centers]
             replay = evaluate_placements(s.start, s.markers, st, {}, rounded)
             self.assertEqual(replay.choices, route.choices)
 
-    def test_competing_goals(self):
-        markers = [Marker((10, 0), override=3), Marker((11, 0), override=2),
-                   Marker((-10, 0), override=50)]
-        for mode, count, score in [("Most remnants", 2, 5), ("Remnant value", 1, 50)]:
-            settings = Settings(1, 10, 2, mode)
-            route = plan((0, 0), markers, settings, {})
-            self.check_route((0, 0), markers, settings, route)
-            self.assertEqual((route.remnants, route.score), (count, score))
-
-    def test_currency_count_value_and_rare_tiebreak(self):
-        markers = [Marker((0, -9)), Marker((9, 0), "Chest"), Marker((10, 0), "Chest"),
-                   Marker((-10, 0), "Gold")]
-        for mode, expected, score in (("Most currency", {1, 2}, 4),
-                                      ("Most remnants", {0}, 9),
-                                      ("Remnant value", {3}, 18),
-                                      ("Priced items only", set(), 0)):
-            settings = Settings(1, 10, 2, mode)
-            route = plan((0, 0), markers, settings, {})
-            self.check_route((0, 0), markers, settings, route)
-            self.assertEqual(set(route.choices), expected)
-            self.assertEqual(route.score, score)
-            self.assertEqual(route.priced_total, 0)
-        settings = Settings(1, 10, 2, "Most currency")
-        markers.append(Marker((-9, 0), "Chest"))
-        route = plan((0, 0), markers, settings, {})
-        self.assertEqual(set(route.choices), {3, 4})
-        self.assertEqual(currency_counts(markers, route), {"Chest": (1, 3), "Gold": (1, 1)})
+    def test_mid_prioritizes_packs_over_incidental_chests(self):
+        markers = [Marker((9, 0), frames=("Rebirth",)), Marker((19, 0), "Flag"),
+                   Marker((-9, 0), "Gold", value_ex=100)]
+        st = Settings(2, 10, 1, MID)
+        result = plan((0, 0), markers, st, {})
+        self.assertEqual(set(result.choices), {0, 1})
+        self.assertEqual(result.choices[1].inherited, ("Rebirth",))
+        self.assertGreater(result.choices[0].bonus, 0)
+        self.assertEqual(set(plan((0, 0), markers, replace(st, mode=CHESTS), {}).choices), {2})
 
     def test_link_can_reach_an_extra_chest_without_changing_remnants(self):
         markers = [Marker((16, 0)), Marker((8, 5), "Chest")]
-        settings = Settings(2, 10, 2, "Most remnants")
+        settings = Settings(2, 10, 2, HIGH)
         orig = evaluate_placements((0, 0), markers, settings, {}, [(8, 0), (16, 0)])
         route = _extra_currency((0, 0), markers, settings, {}, orig)
         self.check_route((0, 0), markers, settings, route)
@@ -255,15 +223,17 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(_extra_currency((0, 0), markers, settings, {}, orig), orig)
 
     def test_repeated_hits_count_one_chest_once(self):
-        markers = [Marker((9, 0), "Gold"), Marker((20, 0), "Chest")]
-        route = evaluate_placements((0, 0), markers, Settings(2, 10, 3, "Remnant value"), {}, [(8, 0), (10, 0)])
-        self.assertEqual(route.score, 18)
+        markers = [Marker((9, 0), "Gold"), Marker((20, 0), "Chest"), Marker((9, 1))]
+        route = evaluate_placements((0, 0), markers, Settings(2, 10, 3, CHESTS), {}, [(8, 0), (10, 0)])
+        self.assertEqual(route.incidental_remnants, 1)
+        self.assertEqual(set(route.choices), {0})
+        self.assertEqual(route.score, 3.5)
         self.assertEqual(currency_counts(markers, route), {"Chest": (0, 1), "Gold": (1, 1)})
-        self.assertIn("1/1 rare", currency_text(markers, route))
+        self.assertIn("1/1 shiny", currency_text(markers, route))
 
     def test_exact_limit_links_and_exclusions(self):
         markers = [Marker((33, 0)), Marker((33.1, 0)), Marker((20, 0), "Chest")]
-        settings = Settings(3, 10, 3, PROFIT)
+        settings = Settings(3, 10, 3, MID)
         result = plan((0, 0), markers, settings, {})
         self.check_route((0, 0), markers, settings, result)
         self.assertEqual([s.hits for s in result.steps], [(), (2,), (0,)])
@@ -272,7 +242,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_shared_circle_and_overlapping_exclusion(self):
         markers = [Marker((9, -4)), Marker((9, 4))]
-        settings = Settings(1, 10, 4, PROFIT)
+        settings = Settings(1, 10, 4, MID)
         result = plan((0, 0), markers, settings, {})
         self.check_route((0, 0), markers, settings, result)
         self.assertEqual(result.remnants, 2)
@@ -284,39 +254,53 @@ class RoutingTests(unittest.TestCase):
     def test_order_changes_carry_bonus(self):
         early = Marker((10, 0), slots=("Power", "Moon"), crown=0)
         late = Marker((0, 10))
-        result = plan((0, 0), [late, early], Settings(2, 15, 1, "Remnant value"), {})
+        result = plan((0, 0), [late, early], Settings(2, 15, 1, HIGH), {})
         self.assertEqual(result.steps[0].hits, (1,))
-        self.assertEqual(result.choices[1].points, 7)
+        self.assertEqual(result.choices[1].points, 5)
         late.pos = (10, 1)
-        result = plan((0, 0), [late, early], Settings(1, 15, 2, "Remnant value"), {})
-        self.assertEqual(result.choices[1].points, 1)
+        result = plan((0, 0), [late, early], Settings(1, 15, 2, HIGH), {})
+        self.assertEqual(result.choices[1].points, 4)
 
     def test_empty_and_unreachable(self):
         for markers in ([], [Marker((16, 0))], [Marker((9, 0), avoid=True)]):
-            settings = Settings(1, 10, 5, PROFIT)
+            settings = Settings(1, 10, 5, MID)
             self.assertEqual(plan((0, 0), markers, settings, {}).steps, ())
-            self.assertEqual(count_bound((0, 0), markers, settings), 0)
 
 
 class GuideTests(unittest.TestCase):
-    def test_strategy_changes_route(self):
-        markers = [Marker((-9, 0), "Gold"), Marker((-19, 0), "Gold"),
-                   Marker((9, 0), slots=("Power",), crown=0), Marker((19, 0))]
-        st = Settings(2, 10, 1, LOW, Profit(unread=1, rare=3, juiced_base=3, juiced_carry=1))
-        easy = plan((0, 0), markers, st, {})
-        self.assertEqual((set(easy.choices), easy.net_profit), ({0, 1}, 6))
-        st = replace(st, mode=HIGH)
-        hard = plan((0, 0), markers, st, {})
-        self.assertEqual((set(hard.choices), hard.net_profit), ({2, 3}, 9))
-        self.assertEqual(hard, evaluate_placements((0, 0), markers, st, {}, hard.centers))
-        self.assertIn("Power → 1", step_text(hard.steps[0], Survey(markers), hard, names(markers)))
+    def test_only_three_strategies_and_legacy_migration(self):
+        self.assertEqual(MODES, ("Chest only", "Mid juiced propagation", "Max juiced propagation"))
+        self.assertEqual(Settings().mode, CHESTS)
+        for group, names_ in (
+            (CHESTS, ("Most currency", "Low · Chests", "Currency chests only", "Easy chests")),
+            (MID, ("Max profit", "Mid · Runic rewards", "Remnant value", "Priced items only")),
+            (HIGH, ("Normal map", "Most remnants", "Juiced remnants", "High · Rare monsters")),
+        ):
+            for old in names_:
+                self.assertEqual(Settings(mode=old).mode, group)
+        with self.assertRaises(ValueError):
+            Settings(mode="other")
 
-    def test_power_and_opulent_before_other_runes(self):
+    def test_opulent_before_s_before_a(self):
         markers = [Marker((0, 8), slots=("Oath",), crown=0),
                    Marker((8, 0), slots=("Opulent",), crown=0),
                    Marker((-8, 0), slots=("Power",), crown=0)]
-        result = plan((0, 0), markers, Settings(3, 18, 1, HIGH), {})
-        self.assertEqual([step.hits for step in result.steps], [(2,), (1,), (0,)])
+        for mode in (MID, HIGH):
+            result = plan((0, 0), markers, Settings(3, 18, 1, mode), {})
+            self.assertEqual([step.hits for step in result.steps], [(1,), (2,), (0,)])
+            self.assertEqual(result.choices[0].inherited, ("Opulent", "Power"))
+
+    def test_tier_weights_and_gold_frame_required(self):
+        for name, weight in (("Opulent", 2), ("Power", 1), ("Death", 1), ("Bond", 1),
+                             ("Time", .5), ("Oath", .5), ("Rebirth", .5), ("Soul", 0), ("Cold", 0)):
+            m = Marker((10, 0), slots=(name,))
+            self.assertEqual(pick(m, {}, HIGH, 1).bonus, 0)
+            m.crown = 0
+            self.assertEqual(pick(m, {}, HIGH, 1).bonus, weight)
+            self.assertEqual(pick(m, {}, MID, 1, Profit(carry=1)).bonus, weight)
+            self.assertEqual(pick(m, {}, CHESTS, 1).points, 0)
+            m.value_ex = 2
+            self.assertEqual(pick(m, {}, HIGH, 10).points, 2)
 
     def test_two_transfers_and_no_same_blast_bonus(self):
         markers = [Marker((9, 0), slots=("Power","Opulent"), crown=0, second_crown=1),
@@ -324,50 +308,85 @@ class GuideTests(unittest.TestCase):
         route = evaluate_placements((0, 0), markers, Settings(3,10,2,HIGH), {}, [(9,0),(18,0),(27,0)])
         self.assertEqual(route.choices[0].carry, "Power + Opulent")
         self.assertEqual(route.choices[0].later, 2)
-        self.assertAlmostEqual(route.choices[0].bonus, 3.9)
+        self.assertEqual(route.choices[0].bonus, 6)
+        self.assertFalse(route.choices[1].inherited)
         self.assertAlmostEqual(route.net_profit, sum(p.points for p in route.choices.values()))
 
     def test_duplicate_changes_reward_choice(self):
-        offers = (Reward("A", 1, ("Power",)), Reward("B", 1, ("Soul",)))
+        offers = (Reward("A", 1, ("Power",)), Reward("B", 1, ("Time",)))
         markers = [Marker((9, 0), slots=("Power",), crown=0), Marker((18, 0), crown=0, offers=offers),
                    Marker((27, 0)), Marker((36, 0))]
-        settings = Settings(4,10,1,HIGH)
-        prices = {"a": 5, "b": 4}
+        settings = Settings(4, 10, 1, HIGH)
+        prices = {"a": 25, "b": 4}
         route = plan((0,0), markers, settings, prices)
         self.assertEqual(route.choices[1].offer, offers[1])
-        self.assertAlmostEqual(route.choices[1].bonus, 1.2)
-        prices["a"] = 25
-        route = plan((0,0), markers, settings, prices)
-        self.assertEqual(route.choices[1].offer, offers[1])
-        self.assertAlmostEqual(route.choices[1].bonus, 1.2)
-        # With the same rune estimates, Max profit can give up the bonus for a pricier stack.
-        balanced = replace(settings, mode=PROFIT, profit=Profit(carry=1))
+        self.assertEqual(route.choices[1].bonus, 1)
+        self.assertEqual(route.choices[1].inherited, ("Power",))
+        self.assertEqual(route.choices[1].forgone_quote, 21)
+        balanced = replace(settings, mode=MID, profit=Profit(carry=1))
         route = plan((0,0), markers, balanced, prices)
         self.assertEqual(route.choices[1].offer, offers[0])
         self.assertEqual(route.choices[1].bonus, 0)
         self.assertEqual(route.choices[1].repeats, ("Power",))
+        self.assertFalse(route.choices[1].inherited)
+        self.assertEqual(route.choices[0].later, 2)
         self.assertEqual(route.priced_total, 25)
 
-    def test_unmarked_opulent_and_blue_modifiers_give_no_carry(self):
-        m = Marker((10,0), slots=("Prismatic","Opulent"), crown=0)
-        self.assertEqual(pick(m, {}, HIGH, 10).bonus, 0)
-        m.crown = 1
-        self.assertGreater(pick(m, {}, HIGH, 10).bonus, 0)
-        self.assertEqual(pick(m, {}, LOW, 10).bonus, 0)
-        self.assertEqual(pick(m, {}, "Normal map", 10).carry, "")
-        m.value_ex = 2
-        self.assertEqual(pick(m, {}, HIGH, 10).points, 2)
+    def test_save_big_remnant_for_later(self):
+        for mode in (MID, HIGH):
+            markers = [Marker((0, 8), slots=("Fire",)*7), Marker((8, 0), frames=("Opulent",)),
+                       Marker((-8, 0), frames=("Power",))]
+            st = Settings(3, 18, 1, mode, Profit(carry=1))
+            result = plan((0, 0), markers, st, {})
+            self.assertEqual([s.hits for s in result.steps], [(1,), (2,), (0,)])
+            self.assertEqual(result.choices[1].bonus, 6)
+            self.assertEqual(result.choices[2].bonus, 2)
+            self.assertIn("Keep", rune_note(markers[0], result.choices[0], mode))
+            self.assertIn("7 runes", step_text(result.steps[-1], Survey(markers), result, names(markers)))
 
-    def test_easy_uses_best_stack_and_skips_reroll_advice(self):
-        m = Marker((9,0), crown=0, offers=(Reward("Chaos Orb", 3, ("Fire",)),
-                                           Reward("B", 1, ("Power",))))
-        p = pick(m, {"chaosorb": 2, "b": 5}, LOW, 12)
-        self.assertEqual((p.price, p.points, p.carry), (6, 6, ""))
-        self.assertIn("Save Liquid Verisium", rune_note(m, p, LOW))
+    def test_late_opulent_and_price_protection(self):
+        choices = (Reward("Cheap", 1, ("Opulent",)+("Fire",)*7), Reward("Stack", 3, ("Fire",)*7))
+        markers = [Marker((8, 0), offers=choices)]
+        st = Settings(1, 10, 1, HIGH)
+        prices = {"cheap": 1, "stack": 5, "divineorb": 16}
+        route = plan((0, 0), markers, st, prices)
+        self.assertEqual(route.choices[0].offer, choices[0])
+        prices["divineorb"] = 15
+        for mode in (HIGH, MID):
+            result = plan((0, 0), markers, replace(st, mode=mode), prices)
+            self.assertEqual(result.choices[0].offer, choices[1])
+            self.assertIn("Divine", rune_note(markers[0], result.choices[0], mode))
+        markers[0].offers = choices[:1] + (Reward("Divine Orb"),)
+        self.assertTrue(plan((0, 0), markers, st, {}).choices[0].keep)
 
-    def test_normal_map_flag_wins_over_distant_reward(self):
-        m = [Marker((8,0), "Flag"), Marker((-8,0), offers=(Reward("A"),))]
-        self.assertEqual(set(plan((0,0), m, Settings(1,10,1,"Normal map"), {"a": 800}).choices), {0})
+    def test_scout_progress_and_manual_rune_count(self):
+        markers = [Marker((4, 0)), Marker((8, 0), slots=("Fire",""), crown=1),
+                   Marker((12, 0), frames=(), slot_count=8), Marker((16, 0), avoid=True),
+                   Marker((20, 0), "Flag"), Marker((24, 0), value_ex=20)]
+        self.assertEqual(scout_status(markers), (4, [0, 1]))
+        markers[1].offers = (Reward("A", 1, ("Fire","Rebirth")),)
+        markers[0].frames = ("Time",)
+        self.assertEqual(scout_status(markers), (4, []))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"map.json"
+            Survey(markers, (0, 0)).save(path, Settings(mode=MID))
+            survey, _ = Survey.load(path)
+            self.assertEqual(survey.markers, markers)
+            self.assertEqual(survey.markers[2].size(), 8)
+            data = json.loads(path.read_text())
+            data["markers"][2]["slot_count"] = 999
+            path.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):
+                Survey.load(path)
+
+    def test_reroll_tip_requires_weak_small_early_stone(self):
+        markers = [Marker((8, 0), crown=0, offers=(Reward("W", 1, ("Fire",)*5),)), Marker((18,0))]
+        st = Settings(2, 10, 1, HIGH)
+        route = plan((0, 0), markers, st, {"w": 1})
+        self.assertIn("reroll", rune_note(markers[0], route.choices[0], HIGH))
+        markers[0].slot_count = 7
+        route = plan((0, 0), markers, st, {"w": 1})
+        self.assertNotIn("reroll", rune_note(markers[0], route.choices[0], HIGH))
 
     def test_gold_frames_are_separate_from_glyph_color(self):
         frame = np.zeros((180, 400, 3), np.uint8)
@@ -396,42 +415,40 @@ class GuideTests(unittest.TestCase):
             survey.save(path/"map.json", Settings(mode=HIGH))
             saved, st = Survey.load(path/"map.json")
             self.assertEqual(st.mode, HIGH)
-            self.assertEqual(saved.markers[0].transfers(), ("Power", "Soul"))
+            self.assertEqual(saved.markers[0].transfers(), ("Power",))
             self.assertEqual(saved.markers[0].second_crown, 1)
 
 
 class StrategyTests(unittest.TestCase):
     def test_high_keeps_different_orders_until_the_next_pack(self):
         markers = [Marker((8, 0), crown=0, offers=(Reward("A", 1, ("Fire",)), Reward("B", 3, ("Power",)))),
-                   Marker((0, 8), crown=0, offers=(Reward("C", 3, ("Soul",)), Reward("D", 2, ("Power",)))),
+                   Marker((0, 8), crown=0, offers=(Reward("C", 3, ("Time",)), Reward("D", 2, ("Power",)))),
                    Marker((0, -8), "Flag")]
         prices = {"a": 14, "b": 2, "c": 5, "d": 6}
         route = plan((0, 0), markers, Settings(3, 18, 1, HIGH), prices)
         self.assertEqual([s.hits for s in route.steps], [(0,), (1,), (2,)])
-        self.assertEqual(route.choices[2].inherited, ("Power", "Soul"))
-        self.assertAlmostEqual(route.profit_rank[0], 2.6)
+        self.assertEqual(route.choices[2].inherited, ("Power", "Time"))
+        self.assertAlmostEqual(route.profit_rank[0], 2.5)
 
     def test_three_routes_from_one_detonator(self):
         markers = [Marker((9, 0), crown=0, offers=(Reward("A", 1, ("Power",)), Reward("B", 1, ("Fire",)))),
                    Marker((19, 0), "Flag"), Marker((-9, 0), "Gold"), Marker((-19, 0), "Chest"),
                    Marker((0, 9), offers=(Reward("C", 3), Reward("B"))), Marker((0, 19), "Mystery")]
         prices = {"a": 1, "b": 15, "c": 10}
-        for mode, target, focus, gross in [(HIGH, {0, 1}, 1, 5), (MID, {4, 5}, 30, 30.5), (LOW, {2, 3}, 3.5, 3.5)]:
+        for mode, target, gross in [(HIGH, {0, 1}, 5), (MID, {4, 5}, 30.5), (CHESTS, {2, 3}, 4.5)]:
             with self.subTest(mode=mode):
                 settings = Settings(2, 10, 1, mode, Profit(cost=2))
                 route = plan((0, 0), markers, settings, prices)
                 self.assertEqual(set(route.choices), target)
-                self.assertEqual(route.profit_rank[0], focus)
-                self.assertEqual(route.net_profit, gross - 2)
-                self.assertEqual(route.priced_total + route.estimated_loot, gross)
-                self.assertIn(f"{focus:.2f} ex", strategy_text(route, mode))
+                self.assertEqual(route.score, gross)
                 self.assertEqual(route, evaluate_placements((0, 0), markers, settings, prices, route.centers))
+                if mode != CHESTS:
+                    self.assertEqual(route.net_profit, gross - 2)
+                    self.assertEqual(route.priced_total + route.estimated_loot, gross)
                 if mode == HIGH:
                     self.assertEqual(route.choices[0].offer.name, "A")
-                    self.assertEqual(route.choices[0].later, 1)
-                    self.assertEqual(route.choices[0].forgone_quote, 14)
-                    self.assertIn("14.00 ex more", rune_note(markers[0], route.choices[0], HIGH))
                     self.assertEqual(route.choices[1].inherited, ("Power",))
+                    self.assertIn("14.00 ex more", rune_note(markers[0], route.choices[0], HIGH))
                 if mode == MID:
                     self.assertEqual(route.choices[4].offer, Reward("C", 3))
 
@@ -441,19 +458,21 @@ class StrategyTests(unittest.TestCase):
                    Marker((27, 0), "Flag"), Marker((27, 1), "Gold")]
         settings = Settings(4, 10, 2, HIGH)
         route = evaluate_placements((0, 0), markers, settings, {}, [(9, 0), (18, 0), (18, 0), (27, 0)])
-        self.assertEqual((route.choices[0].later, route.choices[0].bonus), (3, 3))
+        self.assertEqual((route.choices[0].later, route.choices[0].bonus), (2, 2))
         self.assertEqual(route.choices[3].repeats, ("Power",))
         self.assertEqual([route.choices[i].inherited for i in range(6)],
-                         [(), (), ("Power",), ("Power",), ("Power",), ()])
-        self.assertEqual(route.profit_rank[0], 3)
-        self.assertIn("3 packs", strategy_text(route, HIGH))
-        self.assertIn("3 later packs", rune_note(markers[0], route.choices[0], HIGH))
+                         [(), (), ("Power",), (), ("Power",), ()])
+        self.assertEqual(route.profit_rank[0], 2)
+        self.assertIn("2 packs", strategy_text(route, HIGH))
+        self.assertIn("2 later packs", rune_note(markers[0], route.choices[0], HIGH))
         markers[4].avoid = True
         route = plan((0, 0), markers, settings, {})
         self.assertNotIn(4, route.choices)
         # A separate blast for the nearby flag lets it inherit Power, too.
         self.assertEqual(route.steps[0].hits, (0,))
-        self.assertEqual(route.profit_rank[0], 3)
+        self.assertEqual(route.choices[1].inherited, ("Power",))
+        self.assertFalse(route.choices[3].inherited)
+        self.assertEqual(route.profit_rank[0], 2)
 
     def test_mid_uses_stack_values_and_one_fallback_per_unpriced_stone(self):
         offers = (Reward("A", 2, ("Power",)), Reward("B", 3, ("Fire",)))
@@ -469,37 +488,27 @@ class StrategyTests(unittest.TestCase):
         self.assertLess(other.profit_rank, route.profit_rank)
 
     def test_high_selects_a_real_offer_without_prices(self):
-        offers = (Reward("A", 1, ("Fire",)), Reward("B", 2, ("Soul",)))
+        offers = (Reward("A", 1, ("Fire",)), Reward("B", 2, ("Rebirth",)))
         markers = [Marker((9, 0), slots=("Power",), crown=0, offers=offers), Marker((19, 0), "Flag")]
         route = plan((0, 0), markers, Settings(2, 10, 1, HIGH), {})
         self.assertEqual(route.choices[0].offer, offers[1])
-        self.assertEqual(route.choices[1].inherited, ("Soul",))
+        self.assertEqual(route.choices[1].inherited, ("Rebirth",))
         self.assertEqual(route.choices[0].forgone_quote, 0)
-        self.assertAlmostEqual(route.net_profit, 4.6)
+        self.assertAlmostEqual(route.net_profit, 4.5)
 
-    def test_low_weights_rare_and_regular_chests_then_counts_incidental_loot(self):
-        markers = [Marker((-9, 0), "Gold"), Marker((-10, 0), value_ex=23),
-                   Marker((9, 0), "Chest"), Marker((10, 0), "Chest")]
-        for regular, expected in ((.5, {0, 1}), (1.5, {0, 1}), (2, {2, 3})):
-            settings = Settings(1, 10, 2, LOW, Profit(regular=regular, rare=3))
-            route = plan((0, 0), markers, settings, {})
-            self.assertEqual(set(route.choices), expected)
-            self.assertEqual(route.profit_rank[0], max(3, 2 * regular))
-        markers[1].pos = (0, 9)
-        self.assertEqual(set(plan((0, 0), markers, settings, {}).choices), {2, 3})
-
-    def test_adjustment_prefers_the_requested_loot(self):
+    def test_adjustment_prefers_a_pack_in_both_propagation_modes(self):
         markers = [Marker((9, 0), "X"), Marker((9, 3), "Chest"), Marker((9, -3), value_ex=100)]
-        for mode, expected in ((LOW, {0, 1}), (MID, {0, 2})):
+        for mode in (HIGH, MID):
             settings = Settings(1, 10, 2, mode)
             route = evaluate_placements((0, 0), markers, settings, {}, [(9, 0)])
             for refine in (_extra_currency, _fit_extra_loot):
-                self.assertEqual(set(refine((0, 0), markers, settings, {}, route).choices), expected)
+                self.assertEqual(set(refine((0, 0), markers, settings, {}, route).choices), {0, 2})
 
     def test_saved_strategy_names_and_values(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)
-            for saved, mode in (("Easy chests", LOW), ("Juiced remnants", HIGH), (MID, MID)):
+            for saved, mode in (("Easy chests", CHESTS), ("Juiced remnants", HIGH), ("Max profit", MID),
+                                ("Mid · Runic rewards", MID), ("High · Rare monsters", HIGH), (MID, MID)):
                 prefs = Preferences("Test", False, Profit(rare=9), mode)
                 prefs.save(path)
                 survey = Survey([Marker((9, 0), "Chest")], start=(0, 0))
@@ -575,7 +584,7 @@ class CurrencyOnlyTests(unittest.TestCase):
 
 class ProfitTests(unittest.TestCase):
     def test_move_two_neighbors_to_gain_a_rare_chest(self):
-        st = Settings(2, 10, 2, PROFIT)
+        st = Settings(2, 10, 2, MID)
         markers = [Marker((8, 0)), Marker((18, 0)), Marker((21, 0), "Gold")]
         route = evaluate_placements((0, 0), markers, st, {}, [(7, 0), (17, 0)])
         self.assertEqual(_extra_currency((0, 0), markers, st, {}, route), route)
@@ -586,12 +595,12 @@ class ProfitTests(unittest.TestCase):
         markers[-1].avoid = True
         self.assertEqual(_fit_extra_loot((0, 0), markers, st, {}, route), route)
 
-    def test_max_profit_prefers_the_best_stack_over_more_remnants_or_points(self):
+    def test_mid_prefers_the_best_stack_over_more_remnants_or_points(self):
         markers = [Marker((9, 0), offers=(Reward("A", 3), Reward("B"))),
                    Marker((-9, 0), offers=(Reward("C"),), override=9000),
                    Marker((-9, 1), offers=(Reward("C"),))]
-        st = Settings(1, 10, 2, PROFIT)
-        self.assertEqual(st.mode, "Max profit")
+        st = Settings(1, 10, 2, MID)
+        self.assertEqual(st.mode, MID)
         prices = {"a": 5, "b": 12, "c": 7}
         route = plan((0, 0), markers, st, prices)
         self.assertEqual(route.choices[0].offer, Reward("A", 3))
@@ -606,7 +615,7 @@ class ProfitTests(unittest.TestCase):
         markers = [Marker((9, 0), "Chest"), Marker((10, 0), "Chest"),
                    Marker((-10, 0), "Gold", override=0)]
         for regular, expected in ((.5, {2}), (2, {0, 1})):
-            st = Settings(1, 10, 2, PROFIT, profit=Profit(regular=regular, rare=3))
+            st = Settings(1, 10, 2, MID, profit=Profit(regular=regular, rare=3))
             route = plan((0, 0), markers, st, {})
             self.assertEqual(set(route.choices), expected)
             self.assertEqual(route.priced_total, 0)
@@ -614,7 +623,7 @@ class ProfitTests(unittest.TestCase):
             self.assertTrue(step_value(route.steps[0], route).startswith("~"))
 
     def test_net_cost_overlaps_and_manual_override(self):
-        st = Settings(2, 10, 2, PROFIT, profit=Profit(regular=2, unread=4, cost=25))
+        st = Settings(2, 10, 2, MID, profit=Profit(regular=2, unread=4, cost=25))
         markers = [Marker((9, 0), "Chest"), Marker((11, 0), offers=(Reward("A", 5),)),
                    Marker((10, 0), "Gold", value_ex=7), Marker((12, 0))]
         route = evaluate_placements((0, 0), markers, st, {"a": 2}, [(9, 0), (11, 0)])
@@ -622,13 +631,13 @@ class ProfitTests(unittest.TestCase):
         self.assertEqual(step_value(route.steps[0], route), "~19.00 ex")
         self.assertEqual(step_value(route.steps[1], route), "~4.00 ex")
         self.assertEqual(plan((0, 0), markers, st, {"a": 2}).net_profit, -2)
-        self.assertIsNone(pick(markers[2], {}, PROFIT).price)
+        self.assertIsNone(pick(markers[2], {}, MID).price)
 
     def test_only_later_remnants_benefit_from_a_gold_rune(self):
         offers = (Reward("A", 1, ("Power",)), Reward("B", 1, ("",)))
         early = Marker((10, 0), crown=0, offers=offers)
         markers = [early, Marker((0, 10)), Marker((1, 10), "Gold")]
-        st = Settings(2, 15, 2, PROFIT, profit=Profit(carry=3, unread=1, rare=2))
+        st = Settings(2, 15, 2, MID, profit=Profit(carry=3, unread=1, rare=2))
         prices = {"a": 10, "b": 12}
         route = plan((0, 0), markers, st, prices)
         self.assertEqual((route.choices[0].offer, route.choices[0].bonus), (offers[0], 3))
@@ -640,13 +649,13 @@ class ProfitTests(unittest.TestCase):
     def test_unpriced_offers_and_legacy_points_do_not_inflate_quotes(self):
         marker = Marker((9, 0), slots=("Power",)*9, offers=(Reward("Unknown", 50), Reward("A")), override=500)
         profit = Profit(unread=8)
-        choice = pick(marker, {"a": .1}, PROFIT, profit=profit)
+        choice = pick(marker, {"a": .1}, MID, profit=profit)
         self.assertEqual((choice.price, choice.points), (.1, .1))
-        offline = pick(marker, {}, PROFIT, profit=profit)
-        self.assertEqual((offline.offer, offline.price, offline.points), (None, None, 8))
+        offline = pick(marker, {}, MID, profit=profit)
+        self.assertEqual((offline.offer, offline.price, offline.points), (Reward("Unknown", 50), None, 8))
         marker.value_ex = 50
-        self.assertEqual(pick(marker, {}, PROFIT).points, 50)
-        self.assertEqual(pick(marker, {}, "Most remnants").points, 500)
+        self.assertEqual(pick(marker, {}, MID).points, 50)
+        self.assertEqual(pick(marker, {}, HIGH).points, 50)
 
     def test_local_preferences_and_saved_maps(self):
         prefs = Preferences("Test League", False, Profit(regular=1.5, cost=18))
@@ -676,7 +685,7 @@ class ProfitTests(unittest.TestCase):
         self.assertIn("Currency", missing)
         self.assertEqual(prices, {"exaltedorb": 1, "a": 3})
         markers = [Marker((9, 0), offers=(Reward("A", 2),)), Marker((9, 1), "Gold")]
-        self.assertEqual(plan((0, 0), markers, Settings(1, 10, 2, PROFIT), prices).net_profit, 9)
+        self.assertEqual(plan((0, 0), markers, Settings(1, 10, 2, MID), prices).net_profit, 9)
 
 
 class RewardTests(unittest.TestCase):
@@ -695,16 +704,18 @@ class RewardTests(unittest.TestCase):
         offers = (Reward("A", 3, ("Moon", "Sky")), Reward("B", 1, ("Power", "Fire")))
         m = Marker((1, 1), offers=offers, crown=0)
         prices = {"a": 5, "b": 12}
-        self.assertEqual(pick(m, prices, "Remnant value", 0).price, 15)
-        self.assertEqual(pick(m, prices, "Remnant value", 2).price, 12)
-        self.assertEqual(pick(m, prices, "Priced items only", 2).price, 15)
-        self.assertEqual(pick(Marker((0, 0)), prices, "Priced items only").points, 0)
+        self.assertEqual(pick(m, prices, HIGH, 0).price, 15)
+        self.assertEqual(pick(m, prices, HIGH, 2).price, 12)
+        self.assertEqual(pick(m, prices, MID, 2).price, 15)
+        self.assertEqual(pick(Marker((0, 0)), prices, MID).points, Profit().unread)
 
     def test_exchange_rates(self):
         data = {"core": {"rates": {"exalted": 150}, "primary": "divine"},
                 "items": [{"id": "exalted", "name": "Exalted Orb"}, {"id": "test", "name": "Sample"}],
                 "lines": [{"id": "test", "primaryValue": .5}, {"id": "exalted", "primaryValue": .01}]}
-        self.assertEqual(exchange_prices(data), {"exaltedorb": 1, "sample": 75})
+        self.assertEqual(exchange_prices(data), {"exaltedorb": 1, "sample": 75, "divineorb": 150})
+        data["core"] = {"primary": "exalted", "rates": {"divine": .005}}
+        self.assertEqual(exchange_prices(data)["divineorb"], 200)
 
     @patch("expedition.rewards.urlopen")
     def test_offline_cache_expiry(self, http):
@@ -907,7 +918,7 @@ class ScreenshotTests(unittest.TestCase):
     def test_manual_placement_checks_both_neighbors_and_exclusions(self):
         markers = [Marker((11, 0)), Marker((14, 0)), Marker((10, 4), avoid=True)]
         def place(*points):
-            return evaluate_placements((0,0), markers, Settings(2, 10, 3, PROFIT), {}, points)
+            return evaluate_placements((0,0), markers, Settings(2, 10, 3, MID), {}, points)
         self.assertEqual([t.hits for t in place((9,0), (12,0)).steps], [(0,), (1,)])
         with self.assertRaisesRegex(ValueError, "Charge 1"):
             place((11,0), (12,0))

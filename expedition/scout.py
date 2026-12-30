@@ -326,9 +326,12 @@ class Survey:
                 raise ValueError("Unknown marker or invalid gold border.")
             if row.get("frames") is not None:
                 frames = row["frames"] = glyphs(row["frames"])
-                if len(frames) > 2 or any(x not in RUNE_WEIGHT and x not in {str(k) for k in range(1,11)}
+                if len(frames) > 2 or any(x not in RUNE_WEIGHT and x != "Soul" and x not in {str(k) for k in range(1,11)}
                                           for x in frames):
                     raise ValueError("Invalid gold slot selection.")
+            if row.get("slot_count") is not None and (type(row["slot_count"]) is not int
+                                                       or not 1 <= row["slot_count"] <= 10):
+                raise ValueError("Invalid remnant size.")
             if row.get("override") is not None and not 0 <= row["override"] <= 1e9:
                 raise ValueError("Invalid marker score.")
             if row.get("value_ex") is not None and (type(row["value_ex"]) not in (int, float)

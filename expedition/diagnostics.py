@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from .app import Planner
 from .capture import ClientRect
 from .overlay import render_overlay
-from .planner import CHESTS, HIGH, MID, LOW, Marker, Settings, currency_counts, plan
+from .planner import CHESTS, HIGH, MID, Marker, Settings, currency_counts, plan
 from .render import export_screenshot
 from .rewards import ROOT
 from .scout import Survey
@@ -24,14 +24,14 @@ def self_test(root):
     app = Planner(root)
     assert str(app.overlay_button["state"]) == "disabled"
     assert app.mode.get() == app.defaults.mode
-    assert app.choice["values"][0] == CHESTS
+    assert tuple(app.choice["values"]) == (CHESTS, MID, HIGH)
     app.detonator.invoke()
     assert app.start_action == "manual"
     app.set_detonator((15, 24))
     assert app.survey.start == (15, 24) and app.start_action is None
     markers = [Marker((-9, 0), "Gold"), Marker((9, 0), slots=("Power",), crown=0),
                Marker((19, 0), "Flag"), Marker((0, 9), value_ex=20)]
-    for mode, hits in ((CHESTS, {0}), (HIGH, {1, 2}), (MID, {3}), (LOW, {0})):
+    for mode, hits in ((CHESTS, {0}), (HIGH, {1, 2}), (MID, {3})):
         assert mode in app.choice["values"]
         route = plan((0, 0), markers, Settings(2, 10, 1, mode), {})
         assert set(route.choices) == hits
@@ -40,6 +40,8 @@ def self_test(root):
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13
+    assert app.mode.get() == HIGH
+    assert any("Opulent" in p.inherited and p.size >= 7 for p in app.route.choices.values())
     app.overlay_button.invoke()
     assert app.overlay.enabled and app.overlay.route is app.route
     card, x, y = render_overlay((1920, 1080), app.survey, app.route, 40)
@@ -52,7 +54,7 @@ def self_test(root):
     survey, settings = Survey.load(ROOT / "barren_atoll.json")
     route = plan(survey.start, survey.markers, settings, {})
     assert route.net_profit > 0
-    assert currency_counts(survey.markers, route)["Gold"] == (3, 3)
+    assert route.remnants == 6
 
     line = Image.new("L", (420, 46), 230)
     ImageDraw.Draw(line).text((12, 4), "1x Chilling Flux", font=ImageFont.truetype("segoeui.ttf", 28), fill=15)

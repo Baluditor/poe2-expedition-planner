@@ -6,7 +6,7 @@ import cv2 as cv
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from .planner import CURRENCY, HIGH, MID, LOW, KINDS, currency_counts
+from .planner import CHESTS, CURRENCY, KINDS, currency_counts
 
 
 BG = "#10171f"
@@ -42,6 +42,10 @@ def description(index, marker, choice, ids):
     if marker.kind != "Remnant":
         return KINDS[marker.kind]
     label = ids[index]
+    if choice and choice.size >= 7:
+        label += f"  {choice.size} runes"
+    if choice and choice.keep:
+        label += "  Keep"
     if choice and choice.carry and choice.later:
         label += f"  ★ {choice.carry} → {choice.later}"
     if choice and choice.offer:
@@ -50,7 +54,9 @@ def description(index, marker, choice, ids):
         return f"{label}   Manual value"
     if marker.offers:
         return f"{label}   Unpriced offers"
-    return f"{label}   {len(marker.slots)} slots" if marker.slots else f"{label}   Unread"
+    if marker.size() >= 7 and choice and choice.size >= 7:
+        return label
+    return f"{label}   {marker.size()} slots" if marker.size() else f"{label}   Unread"
 
 
 def step_text(step, survey, route, ids):
@@ -61,13 +67,13 @@ def step_text(step, survey, route, ids):
 
 def rune_note(marker, choice, mode):
     """Explain a specific, confirmed choice without assigning a value to a reroll."""
-    if mode == LOW:
-        return "Take the best stack. Save Liquid Verisium."
-    if mode == MID and not choice.manual:
-        return ("This is the most valuable priced stack here." if choice.price is not None
-                else "No quote here. Check the offers or enter a fixed value.")
-    if mode != HIGH or choice.manual:
+    if mode == CHESTS or choice.manual:
         return ""
+    if choice.keep:
+        return "Keep this stack. It is worth at least one Divine Orb."
+    if marker.needs_scout:
+        prefix = f"Keep this {choice.size}-rune remnant for later. " if choice.size >= 7 else ""
+        return prefix + "Check the gold borders with the reward list closed."
     slots = marker.runes_for(choice.offer)
     if choice.carry and choice.later:
         packs = "pack" if choice.later == 1 else "packs"
@@ -76,21 +82,19 @@ def rune_note(marker, choice, mode):
             more = " more" if choice.price is not None else ""
             tip += f" Another stack is quoted at {choice.forgone_quote:,.2f} ex{more}."
         return tip
-    if max(len(slots), len(marker.slots)) >= 8:
-        return "Check all high-tier recipes before rerolling."
-    if "Opulent" in slots:
-        return "Opulent helps this remnant. No extra carry here."
-    if not marker.marked:
-        return "Check the gold borders with the tooltip closed."
-    if choice.offer and choice.offer.name in ("Greater Chaos Orb", "Greater Exalted Orb", "Divine Orb"):
-        return "Keep this currency stack. Check its market value."
+    if choice.size >= 7:
+        return f"Keep this {choice.size}-rune remnant for a late blast."
     if choice.repeats:
         return "Already active. A repeat adds no extra bonus."
+    if "Opulent" in slots:
+        return "Keep Opulent. It helps here even without a transfer."
+    if choice.packs_after and 0 < choice.size <= 5 and not set(slots) & {"Power", "Death", "Bond"}:
+        if choice.price is None:
+            return "Check the reward value before spending Liquid Verisium."
+        return "Consider a Liquid Verisium reroll. Clear and rescan this remnant afterwards."
     if choice.carry:
-        return "No later packs to benefit from this rune."
-    if not marker.offers or choice.price is None:
-        return "Check the reward list before spending Liquid Verisium."
-    return "No useful carry. Consider a reroll only if the reward is cheap."
+        return "No later pack gains a new rune here."
+    return "Check the reward list before spending Liquid Verisium."
 
 
 def step_value(step, route):
@@ -114,23 +118,19 @@ def currency_text(markers, route, *, chest_only=False):
     def amount(kind):
         hits, total = counts[kind]
         return f"{hits}/{total}" if route else str(total)
-    label = "shiny" if chest_only or (route and route.chest_only) else "rare"
+    label = "shiny"
     return f"Currency     {amount('Chest')} regular     •     {amount('Gold')} {label}"
 
 
 def strategy_text(route, mode):
-    """Show how much of the total comes from the chosen priority."""
-    if mode == HIGH:
-        packs = sum(bool(p.inherited) for p in route.choices.values())
-        if not packs:
-            return "No rune bonus reaches a later pack"
-        unit = "pack" if packs == 1 else "packs"
-        return f"Rune bonuses on {packs} {unit}   ·   ~{route.profit_rank[0]:,.2f} ex"
-    if mode == MID:
-        return f"Runic rewards   ·   {route.profit_rank[0]:,.2f} ex"
-    if mode == LOW:
-        return f"Currency chests   ·   ~{route.profit_rank[0]:,.2f} ex"
-    return ""
+    if mode == CHESTS:
+        return ""
+    packs = sum(bool(p.inherited) for p in route.choices.values())
+    if not packs:
+        return "No rune bonus reaches a later pack"
+    unit = "pack" if packs == 1 else "packs"
+    bonus = sum(p.bonus for p in route.choices.values())
+    return f"Rune bonuses on {packs} {unit}   ·   ~{bonus:,.2f} ex"
 
 
 @dataclass(frozen=True)

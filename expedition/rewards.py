@@ -99,6 +99,12 @@ def exchange_prices(payload):
             prices[key(names[item])] = value
     if not prices:
         raise ValueError("No quotes for this category.")
+    # The primary currency can be absent from the list of items for sale.
+    divine_rate = 1 if base == "divine" else rates.get("divine")
+    if divine_rate and float(divine_rate) > 0:
+        value = factor / float(divine_rate)
+        if math.isfinite(value) and value > 0:
+            prices.setdefault("divineorb", value)
     return prices
 
 

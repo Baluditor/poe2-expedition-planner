@@ -11,8 +11,8 @@ from PIL import Image, ImageGrab, ImageTk
 
 from . import updates
 from .overlay import GameOverlay
-from .planner import (CHESTS, CURRENCY, HIGH, MID, LOW, PROFIT, KINDS, MODES, MONEY_MODES, RUNE_WEIGHT, Marker,
-                      Profit, Settings, count_bound, evaluate_placements, pick, plan)
+from .planner import (CHESTS, CURRENCY, MID, KINDS, MODES, PROPAGATION_MODES, RUNE_WEIGHT,
+                      Marker, Profit, Settings, evaluate_placements, pick, plan, scout_status)
 from .preferences import Preferences
 from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, chest_points, currency_text, description,
                      export_map, export_screenshot, fit, map_image, names, rune_note, step_text,
@@ -146,7 +146,7 @@ class Planner:
         tools.pack(fill="x", padx=20)
         self.inputs = []
         choice = ttk.Combobox(tools, textvariable=self.mode, values=MODES, state="readonly",
-                              font=("Segoe UI", 10), width=21)
+                              font=("Segoe UI", 10), width=24)
         choice.pack(side="left", padx=(0, 10))
         self.choice = choice
         for title, value in [("Charges", self.charges), ("Reach (px)", self.reach), ("Radius (px)", self.radius)]:
@@ -172,6 +172,11 @@ class Planner:
         self.tally.pack(fill="x", pady=(1, 3))
         self.currency_note = label(side, color=GOLD, anchor="w", bold=True)
         self.currency_note.pack(fill="x", pady=(0, 9))
+        self.scout_tools = tk.Frame(side, bg=PANEL)
+        self.scout_button = button(self.scout_tools, "Scout remnants", self.scout_current)
+        self.scout_button.pack(side="left", fill="x", expand=True)
+        self.find_button = button(self.scout_tools, "Find next", self.find_unread)
+        self.find_button.pack(side="right", fill="x", expand=True, padx=(6, 0))
         guide = tk.Frame(side, bg=PANEL)
         guide.pack(fill="x", pady=(0, 7))
         self.overlay_button = button(guide, "Show in game   F6", self.toggle_overlay)
@@ -204,6 +209,7 @@ class Planner:
         self.rows.tag_configure("on", foreground=AQUA)
         self.rows.tag_configure("off", foreground=MUTED)
         self.rows.tag_configure("stone", foreground=LILAC)
+        self.rows.tag_configure("scout", foreground=GOLD)
         scroll = ttk.Scrollbar(listing, orient="vertical", command=self.rows.yview)
         self.rows.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
@@ -329,7 +335,8 @@ class Planner:
                                     fill=PAPER, font=("Segoe UI", 19, "bold"))
             self.canvas.create_text(w/2, h/2-14, text="Open the centered map and keep the zoom fixed.\n"
                 "Paste a map with Ctrl+V, add screenshots or record with F7.\n"
-                "Capture reward lists to compare their value in Exalted Orbs.",
+                + ("Chest only needs the map and detonator." if self.mode.get() == CHESTS else
+                   "Scout the gold borders first. Then capture reward lists."),
                 font=("Segoe UI", 11), justify="center", fill=MUTED)
             self.canvas.create_text(w/2, h/2+68, text="Try a 13-remnant route  →",
                                     fill=AQUA, font=("Segoe UI", 11, "bold"), tags="example")
@@ -355,6 +362,39 @@ class Planner:
         self.focus = None
         self.refresh()
 
+    def sync_scout(self):
+        if self.mode.get() == CHESTS:
+            self.scout_tools.pack_forget()
+            return
+        total, missing = scout_status(self.survey.markers)
+        self.scout_tools.pack(fill="x", before=self.overlay_button.master, pady=(0, 7))
+        self.scout_button.configure(state="disabled" if self.busy else "normal")
+        self.find_button.configure(text=f"Find next  ({len(missing)})" if missing or not total else "All checked",
+                                   state="normal" if missing and not self.busy else "disabled")
+
+    def find_unread(self):
+        _, missing = scout_status(self.survey.markers)
+        if self.busy or not missing:
+            return
+        ids = names(self.survey.markers)
+        order = [i for i in ids if i in missing]
+        index = (order.index(self.highlight)+1) % len(order) if self.highlight in order else 0
+        self.highlight = order[index]
+        self.view = None
+        self.show_tab("Markers")
+        row = next(r for r, i in self.targets.items() if i == self.highlight)
+        self.rows.selection_set(row)
+        self.rows.see(row)
+        self.tell(f"{ids[self.highlight]} needs a gold border check. Use Scout remnants or double-click to edit.", GOLD)
+
+    def scout_current(self):
+        if self.busy:
+            return
+        from .capture import live_frames
+        self.show_tab("Markers")
+        self.tell("Stand near each remnant with Tab open. Tap F7 on the rune bar and again on the rewards. F9 finishes.", GOLD)
+        self.scan("Recording", lambda: live_frames(self.stop, False))
+
     def refresh(self):
         survey, route = self.survey, self.route
         self.sync_overlay()
@@ -363,9 +403,9 @@ class Planner:
         chests = mode == CHESTS
         self.currency_note.configure(text=currency_text(survey.markers, route, chest_only=chests))
         self.detonator_style()
-        profit_mode = mode in MONEY_MODES
-        known = sum(bool(m.offers or (m.value_ex if profit_mode else m.override) is not None)
-                    for m in survey.markers if m.kind == "Remnant")
+        self.sync_scout()
+        count, missing = scout_status(survey.markers)
+        checked = f"{count-len(missing)}/{count} checked"
         if chests:
             total = sum(m.kind in CURRENCY for m in survey.markers)
             title = f"{len(route.choices)} / {total} chests" if route else CHESTS
@@ -373,19 +413,17 @@ class Planner:
                        if route else "")
             self.summary.config(text=title, fg=AQUA if route else LILAC)
             self.tally.config(text=summary + f"Regular = 1 point   •   Shiny = {self.profit.shiny_weight:g} points")
-        elif route and profit_mode:
-            self.summary.config(text=f"Est. profit   {route.net_profit:,.2f} ex", fg=AQUA if route.net_profit >= 0 else GOLD)
-            focus = strategy_text(route, mode)
-            self.tally.config(text=(focus + "\n" if focus else "")
-                              + f"{route.priced_total:,.2f} quoted + {route.estimated_loot:,.2f} estimated"
-                              f" − {route.cost:g} cost (ex)\n{len(route.steps)}/{self.charges.get()} charges"
-                              f"    •    {route.remnants}/{len(ids)} remnants")
         elif route:
-            self.summary.config(text=f"{route.remnants} / {len(ids)} remnants", fg=LILAC)
-            self.tally.config(text=f"{len(route.steps)} / {self.charges.get()} charges   •   {route.priced_total:.2f} ex priced   •   {route.score:.1f} pts")
+            self.summary.config(text=f"Est. profit   {route.net_profit:,.2f} ex", fg=AQUA if route.net_profit >= 0 else GOLD)
+            self.tally.config(text=f"{strategy_text(route, mode)}\n"
+                              f"{route.priced_total:,.2f} quoted + {route.estimated_loot:,.2f} est. "
+                              f"− {route.cost:g} cost (ex)\n{len(route.steps)}/{self.charges.get()} charges"
+                              f"   •   {route.remnants}/{count} remnants   •   {checked}")
         else:
-            self.summary.config(text=mode if profit_mode else f"{len(ids)} remnants", fg=LILAC)
-            self.tally.config(text=f"{known}/{len(ids)} remnants with rewards or values   •   {len(survey.markers)} markers")
+            self.summary.config(text="Scout the remnants" if missing or not count else "Remnants checked", fg=LILAC)
+            sources = sum(any(m.transfers(o) for o in m.offers or (None,))
+                          for m in survey.markers if m.kind == "Remnant" and not m.avoid and m.value_ex is None)
+            self.tally.config(text=f"{checked}   •   {sources} with priority runes in gold slots")
         if len(self.prices) == 1:
             quote_note = "No market quotes yet"
         else:
@@ -395,8 +433,6 @@ class Planner:
             widget.configure(bg=BUTTON if tab == self.tab else PANEL, fg=AQUA if tab == self.tab else MUTED)
         self.rows.delete(*self.rows.get_children())
         self.targets = {}
-        self.rows.configure(displaycolumns=("number", "name") if self.tab == "Route" and route
-                            and not profit_mode and not chests and not route.priced_total else ("number", "name", "price"))
         if self.tab == "Route" and route:
             for j, step in enumerate(route.steps):
                 text = step_text(step, survey, route, ids)
@@ -407,6 +443,8 @@ class Planner:
             order = list(ids) + [i for i in range(len(survey.markers)) if i not in ids]
             if chests:
                 order.sort(key=lambda i: survey.markers[i].kind not in CURRENCY)
+            else:
+                order.sort(key=lambda i: i not in missing)
             for i in order:
                 marker = survey.markers[i]
                 chosen = route and i in route.choices
@@ -418,49 +456,43 @@ class Planner:
                     value = "Avoid"
                 elif chests:
                     value = chest_points(p.points) if marker.kind in CURRENCY else "Ignored"
-                elif profit_mode:
-                    value = ("~" if p.price is None or p.bonus else "") + f"{p.points:.2f} ex"
+                elif marker.needs_scout:
+                    value = "Scout"
                 else:
-                    value = f"{p.price:.2f} ex" if p.price is not None else f"{p.points:g} pts"
-                tag = "on" if chosen else "off" if route or i not in ids else "stone"
+                    value = ("~" if p.price is None or p.bonus else "") + f"{p.points:.2f} ex"
+                    if not chosen and marker.kind == "Remnant":
+                        transfers = dict.fromkeys(r for o in marker.offers or (None,) for r in marker.transfers(o))
+                        if transfers:
+                            text = "★ " + " / ".join(transfers)
+                tag = "scout" if not chests and marker.needs_scout else (
+                    "on" if chosen else "off" if route or i not in ids else "stone")
                 row = self.rows.insert("", "end", values=(ids.get(i, ""), text, value), tags=(tag,))
                 self.targets[row] = i
-        note = ("Right-click to add a marker or set the detonator. Drag a marker to correct its position. "
-                "Scroll to zoom. Double-click to edit.")
         if survey.start is None and (survey.markers or survey.background is not None):
-            note = "No detonator found. Choose Set detonator, then click its position on the screenshot."
+            note = "No detonator found. Choose Set detonator and click its position on the screenshot."
+        elif chests and route and route.incidental_remnants:
+            n = route.incidental_remnants
+            note = (f"The blast circles also cover {n} {'remnant' if n == 1 else 'remnants'}. "
+                    "Only currency chests score. Double-click any remnant you want to skip, "
+                    "select Avoid and calculate again.")
         elif chests:
             note = ("Only regular and shiny currency chests score. Stars mark shiny chests. "
                     "Double-click a chest to change its type. Adjust the shiny weight in Profit & prices.")
         elif survey.unmatched:
             note = f"{len(survey.unmatched)} unplaced reward lists. Double-click a remnant to attach one."
-        elif profit_mode:
-            unread = sum(not m.offers and m.value_ex is None and not m.avoid
-                         for m in survey.markers if m.kind == "Remnant")
-            unquoted = sum(o.value(self.prices) is None for m in survey.markers
-                           if m.value_ex is None and not m.avoid for o in m.offers)
-            note = f"{unread} unread remnants   •   {unquoted} unpriced offers\n" if survey.markers else ""
-            if mode == LOW:
-                note += "Collect the highest combined value of rare and regular currency chests. Other loot breaks ties."
-            elif mode == MID:
-                note += "Take the best stack at each remnant. Capture reward lists for prices. Rune bonuses are off."
-            elif mode == HIGH:
-                forgone = sum(p.forgone_quote for p in route.choices.values()) if route else 0
-                if forgone:
-                    note += (f"High gives up {forgone:,.2f} ex in quoted stacks for rune bonuses. "
-                             "Choose Mid to prioritize stacks.")
-                elif route:
-                    note += "★ counts later packs at remnants and flags. Actual rarity varies. Check gold borders."
-                else:
-                    note += "Spread gold-bordered runes to later packs first. Capture gold borders and add runic flags."
+        else:
+            if mode == MID:
+                note = "Mid balances remnant rewards with rune bonuses on later packs. "
             else:
-                note += "Compare all loot by value. Choose High for rune bonuses, Mid for runic rewards or Low for chests."
-            note += "\n~ includes estimates. Adjust in Profit & prices."
-        elif mode == "Normal map":
-            note = "Runic monster flags come first for tablets and logbooks. Right-click the map to add missing flags."
-        elif route:
-            note = ("Small rings mark currency. Mint means covered, orange means skipped. Stars mark rare chests. "
-                    "Click a number to inspect a step. Drag it to move the charge.")
+                note = "Max prioritizes rune bonuses over stack prices. "
+            if missing or not count:
+                note += "Use Scout remnants. Press F7 on the rune bar before opening the reward list, then F7 on the list."
+            else:
+                note += "Take Opulent early. Save 7+ runes for later. ★ shows how many packs gain the rune. "
+            if route:
+                forgone = sum(p.forgone_quote for p in route.choices.values())
+                if forgone:
+                    note += f" This route trades {forgone:,.2f} ex in quoted stacks for propagation."
         self.detail.configure(text=note)
         self.draw()
 
@@ -496,7 +528,9 @@ class Planner:
                     text += f"{len(possibilities(m.slots))} potential recipes. Open the list to verify."
                 else:
                     text += KINDS[m.kind] + ". Double-click to edit."
-                if choice and m.kind == "Remnant":
+                if m.needs_scout and self.mode.get() != CHESTS:
+                    text = "Scout this remnant. Check the gold borders before opening the reward list.\n" + text
+                elif choice and m.kind == "Remnant":
                     if choice.inherited:
                         text += "\nInherits " + " + ".join(choice.inherited)
                     tip = rune_note(m, choice, self.mode.get())
@@ -825,7 +859,7 @@ class Planner:
         offers = list(m.offers)
         choice = self.route.choices.get(i) if self.route else None
         borders = []
-        if m.kind == "Remnant":
+        if m.kind == "Remnant" and self.mode.get() != CHESTS:
             label(win, slot_text(m, choice) or "No rune strip read yet", MUTED,
                   wraplength=525, justify="left").pack(anchor="w", pady=5)
             label(win, "Gold borders   ·   Select up to two slot numbers or known runes.", GOLD).pack(anchor="w")
@@ -839,7 +873,20 @@ class Planner:
                 box.set(border_name(value))
                 box.pack(side="left", padx=(0, 6))
                 borders.append(box)
+            sizes = tk.Frame(win, bg=PANEL)
+            sizes.pack(anchor="w", pady=4)
+            label(sizes, "Rune count").pack(side="left")
+            size = ttk.Combobox(sizes, width=6, state="readonly",
+                                values=["Auto", *map(str, range(1, 11))])
+            size.set(str(m.slot_count or "Auto"))
+            size.pack(side="left", padx=8)
+            checked = tk.BooleanVar(value=m.frames == ())
+            check(sizes, "Confirmed no gold borders", checked).pack(side="left")
+            for box in borders:
+                box.bind("<<ComboboxSelected>>", lambda e: checked.set(False))
             def restore():
+                size.set("Auto")
+                checked.set(False)
                 for box, j in zip(borders, (m.crown, m.second_crown)):
                     box.set(f"Slot {j+1}" if j >= 0 else "None")
             button(controls, "Use scan", restore).pack(side="left")
@@ -847,7 +894,7 @@ class Planner:
                 tip = rune_note(m, choice, self.mode.get())
                 if tip:
                     label(win, tip, AQUA, wraplength=490, justify="left").pack(anchor="w", pady=(1, 4))
-        if offers:
+        if offers and borders:
             table = tk.Frame(win, bg=PANEL)
             table.pack(fill="x", pady=3)
             listing = tk.Listbox(table, bg=BG, fg=PAPER, height=min(len(offers), 5), width=54,
@@ -860,32 +907,30 @@ class Planner:
                 val = o.value(self.prices)
                 selected = choice is not None and choice.offer == o
                 price = "Unpriced" if val is None else f"{val:.2f} ex"
-                transfer = " + ".join(m.transfers(o)) if self.mode.get() in (PROFIT, HIGH) else ""
+                transfer = " + ".join(m.transfers(o))
                 listing.insert("end", ("✓ " if selected else "  ") + f"{o.label}    {price}"
                                + (f"   ★ {transfer}" if transfer else ""))
                 if selected:
                     listing.itemconfigure("end", fg=AQUA)
                     listing.see("end")
         attach = None
-        if self.survey.unmatched and m.kind == "Remnant":
+        if self.survey.unmatched and borders:
             label(win, "Attach a reward list", MUTED).pack(anchor="w", pady=(8, 2))
             attach = ttk.Combobox(win, width=58, state="readonly", values=[
                 "Keep current choices", *[" / ".join(o.label for o in g) for g in self.survey.unmatched]])
             attach.current(0)
             attach.pack(anchor="w")
         custom = tk.StringVar()
-        if m.kind == "Remnant":
+        if borders:
             label(win, "Replace choices with one reward, e.g. 2x Chaos Orb", MUTED).pack(anchor="w", pady=(10,3))
             entry(win, custom, 44).pack(anchor="w", ipady=4)
-        profit_mode = self.mode.get() in MONEY_MODES
         chest_only = self.mode.get() == CHESTS
         shiny = None
         if m.kind in CURRENCY:
             shiny = tk.BooleanVar(value=m.kind == "Gold")
             check(win, "Shiny currency chest", shiny).pack(anchor="w", pady=6)
-        value = m.value_ex if profit_mode else m.override
-        prompt = ("Total value in ex, including any rune bonus. Blank uses automatic pricing."
-                  if profit_mode else "Fixed score in points. Leave blank for automatic scoring.")
+        value = m.value_ex
+        prompt = "Fixed total in ex. Leave blank to use rewards and propagate runes."
         amount = tk.StringVar(value="" if value is None else f"{value:g}")
         if not chest_only:
             label(win, prompt, MUTED).pack(anchor="w", pady=(10,3))
@@ -910,6 +955,11 @@ class Planner:
                 except ValueError:
                     messagebox.showerror("Score", "Use a nonnegative number.", parent=win)
                     return
+                if borders and not checked.get() and size.get() != "Auto" and any(
+                        box.get().startswith("Slot ") and int(box.get()[5:]) > int(size.get())
+                        for box in borders):
+                    messagebox.showerror("Gold border", "A gold slot exceeds the rune count.", parent=win)
+                    return
                 if custom.get():
                     reward = read_reward(custom.get())
                     if not reward:
@@ -922,15 +972,14 @@ class Planner:
                 if shiny is not None and shiny.get() != (m.kind == "Gold"):
                     m.kind = "Gold" if shiny.get() else "Chest"
                     m.source = "Manual"
-                if profit_mode:
+                if not chest_only:
                     m.value_ex = value
-                elif not chest_only:
-                    m.override = value
                 if borders:
                     selected = tuple(dict.fromkeys(box.get().removeprefix("Slot ") for box in borders
                                                     if box.get() != "None"))
                     detected = tuple(str(j+1) for j in (m.crown, m.second_crown) if j >= 0)
-                    m.frames = None if selected == detected else selected
+                    m.frames = () if checked.get() else None if selected == detected else selected
+                    m.slot_count = None if size.get() == "Auto" else int(size.get())
                 m.avoid = avoid.get()
             self.survey.last_bar = None
             win.destroy()
@@ -938,7 +987,7 @@ class Planner:
             self.invalidate()
             self.refresh()
         button(win, "Remove", lambda: finish(True)).pack(side="left")
-        if m.kind == "Remnant":
+        if borders:
             button(win, "Clear after reroll", lambda: finish(reset=True)).pack(side="left", padx=6)
         button(win, "Apply", finish, AQUA).pack(side="right")
 
@@ -975,6 +1024,7 @@ class Planner:
     def set_busy(self, task=""):
         self.busy = task
         self.sync_overlay()
+        self.sync_scout()
         state = "disabled" if task else "normal"
         if task:
             self.stop_placing()
@@ -997,7 +1047,10 @@ class Planner:
 
     def record_new(self):
         from .capture import live_frames
+        mode = self.mode.get()
         self.clear(keep_count=not (self.survey.frames or self.survey.markers or self.survey.start))
+        self.mode.set(mode)
+        self.refresh()
         automatic = self.auto.get()
         self.tell("Return to PoE 2 and open the centered map. " +
                   ("Automatic capture is on." if automatic else "Tap F7 for each view.") +
@@ -1162,7 +1215,7 @@ class Planner:
                 if self.solve_after:
                     self.calculate()
             elif kind == "Calculating":
-                candidate, bound, quotes = data
+                candidate, quotes = data
                 self.reprice(quotes)
                 kept = self.route and candidate.priority and self.route.priority > candidate.priority
                 if self.route:
@@ -1177,24 +1230,14 @@ class Planner:
                     if self.route.chest_only:
                         result = ("Kept your higher scoring route." if kept else "Best chest route found.")
                         result += f" Total of {chest_points(self.route.score)}."
-                    elif self.mode.get() in MONEY_MODES:
-                        if kept:
-                            result = "Kept your previous route. It ranks higher for this strategy."
-                        elif self.mode.get() == HIGH and not self.route.profit_rank[0]:
-                            result = "No rune transfer found. Check gold borders and runic flags."
-                        elif self.mode.get() == MID and not self.route.priced_total:
-                            result = "No quoted rewards on this route. Capture the lists or enter values."
-                        elif self.mode.get() in (HIGH, MID, LOW):
-                            result = f"Best route found for {self.mode.get()}."
-                        elif not self.route.priced_total:
-                            result = "No quoted loot on this route. Check the estimates in Profit & prices."
-                        else:
-                            result = "Best estimated profit found. Review any unpriced offers."
-                    elif self.mode.get() == "Most currency":
-                        result = "Currency chests first. Rare chests break ties."
                     else:
-                        result = ("Maximum remnant count at these settings." if bound == self.route.remnants
-                                  else "Best route found in the search.")
+                        _, missing = scout_status(self.survey.markers)
+                        if missing:
+                            result = f"Partial route. Gold borders still to check on {len(missing)} of your remnants."
+                        elif not any(p.inherited for p in self.route.choices.values()):
+                            result = "This route has no rune transfers."
+                        else:
+                            result = "Kept your previous route." if kept else f"Best route found for {self.mode.get()}."
                     self.tell(result+" Verify the start, distances and terrain in game.", AQUA)
             elif kind == "Pricing":
                 self.reprice(data)
@@ -1239,7 +1282,20 @@ class Planner:
         elif not s.start:
             self.choose_detonator("calculate")
         else:
-            refresh = (settings.mode in MONEY_MODES and self.defaults.auto_prices
+            if settings.mode in PROPAGATION_MODES:
+                count, missing = scout_status(s.markers)
+                if not count:
+                    self.tell("No available remnants. Add or scout remnants, or choose Chest only.", GOLD)
+                    return
+                if len(missing) == count and not messagebox.askyesno(
+                        "Scout remnants first",
+                        "No gold borders have been checked. The planner can estimate rewards, but it "
+                        "cannot predict rune transfers from map icons alone.\n\n"
+                        "Calculate a partial route anyway? Choose No to scout the highlighted remnant.",
+                        default="no", parent=self.root):
+                    self.find_unread()
+                    return
+            refresh = (settings.mode in PROPAGATION_MODES and self.defaults.auto_prices
                        and any(m.offers and not m.avoid and m.value_ex is None for m in s.markers))
             league = self.league
             quotes = (self.prices, self.missing)
@@ -1247,10 +1303,9 @@ class Planner:
                       "Checking poe.ninja and comparing routes…" if refresh else "Comparing routes and rewards…", AQUA)
 
             def solve():
-                current = market_prices(league, refresh=refresh) if settings.mode in MONEY_MODES else quotes
+                current = market_prices(league, refresh=refresh) if settings.mode in PROPAGATION_MODES else quotes
                 route = plan(s.start, s.markers, settings, current[0])
-                bound = count_bound(s.start, s.markers, settings) if settings.mode == "Most remnants" else None
-                return route, bound, current
+                return route, current
 
             self.worker("Calculating", solve)
 
@@ -1271,7 +1326,7 @@ class Planner:
         league = tk.StringVar(value=self.league)
         entry(win, league, 42).pack(ipady=4, anchor="w")
         auto = tk.BooleanVar(value=self.defaults.auto_prices)
-        check(win, "Refresh quotes for all profit strategies", auto).pack(anchor="w", pady=(6, 0))
+        check(win, "Refresh prices for Mid and Max", auto).pack(anchor="w", pady=(6, 0))
         label(win, "Only league and category go to poe.ninja. Quotes refresh hourly and expire after a day.",
               MUTED, justify="left").pack(anchor="w")
         label(win, "Estimates in Exalted Orbs", LILAC, 14, True).pack(anchor="w", pady=(14, 4))
@@ -1282,15 +1337,16 @@ class Planner:
         fields = {}
         for field, title in [("regular", "Regular currency chest"), ("rare", "Rare currency chest"),
                              ("unread", "Remnant with no priced offers"), ("mystery", "Mystery chest"),
-                             ("monster", "Runic monster flag"), ("carry", "Max profit · Power per later remnant"),
-                             ("juiced_base", "High · monster loot per remnant"),
-                             ("juiced_carry", "High · Power per later pack"),
+                             ("monster", "Runic monster flag"), ("carry", "Mid · S rune per later pack"),
+                             ("juiced_base", "Max · monster loot per remnant"),
+                             ("juiced_carry", "Max · S rune per later pack"),
                              ("cost", "Total cost of one Expedition")]:
             col, row = divmod(len(fields), 5)
             label(grid, title).grid(row=row, column=col*2, sticky="w", padx=(22*col,8))
             fields[field] = tk.StringVar(value=f"{getattr(self.profit, field):g}")
             entry(grid, fields[field], 9).grid(row=row, column=col*2+1, pady=3, ipady=3)
-        label(win, "Opulent uses 95% of Power. Other valued runes use 60%.\n"
+        label(win, "Power, Death and Bond are S tier. Opulent counts twice as much. Time, Oath and Rebirth\n"
+              "count half as much. Packs with 7+ runes double the estimate. These are adjustable estimates.\n"
               f"Save also makes {self.mode.get()} your starting mode.", MUTED,
               justify="left").pack(anchor="w", pady=7)
 
@@ -1344,6 +1400,7 @@ class Planner:
     def screenshot_example(self):
         if not self.busy:
             self.open_map(ROOT / "example.json")
+            self.tell("Practice route with sample runes. Select a step to inspect its recipe and inherited runes.", AQUA)
 
     def open_map(self, path=None):
         path = path or filedialog.askopenfilename(filetypes=[("Expedition map", "*.json")])
@@ -1411,18 +1468,17 @@ class Planner:
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
-            "Currency chests only counts a shiny chest as 3.5 regular chests by default. Change the weight "
-            "in Profit & prices. Double-click a chest to correct its type.\n\n"
-            "Low favors rare and regular currency chests. Mid favors the best reward stack at each remnant. "
-            "Neither counts rune transfer. "
-            "Normal map prioritizes runic flags. Right-click to add them.\n\n"
-            "High favors rune bonuses over prices. Scout gold borders before opening the tooltip. "
-            "Double-click a remnant to correct either border. ★ Power → 4 counts four later packs at "
-            "remnants or runic flags. You won't know which monsters are rare until they spawn. "
-            "Duplicates add nothing. Check valuable stacks before rerolling. Lucky maps and minimum "
-            "rune counts on every remnant improve rerolls. Use Clear after reroll, then rescan.\n\n"
-            "Max profit uses lower rune estimates. Set your own values in Profit & prices. "
-            "A ~ marks an estimate. A fixed total overrides all estimates for that marker.\n\n"
+            "Chest only scores regular chests and shiny chests. A shiny chest counts as 3.5 regular ones "
+            "by default. Change the weight in Profit & prices.\n\n"
+            "Mid juiced propagation weighs remnant stacks and rune bonuses together. Max juiced "
+            "propagation favors spreading runes. Both protect stacks worth a Divine Orb or more.\n\n"
+            "Use Scout remnants to continue the current map. Tap F7 near a remnant before opening "
+            "the reward list, then again with it open. Find next highlights missing gold border data. "
+            "Double-click to correct borders and rune counts. Use Clear after reroll, then rescan.\n\n"
+            "Start with Opulent, then Power, Death or Bond. Time, Oath and Rebirth come next. "
+            "Finish on 7+ runes. A duplicate adds nothing. ★ shows the number of later packs that benefit. "
+            "Right-click to add runic flags. Pack rarity is unknown until monsters spawn.\n\n"
+            "A ~ marks an estimate. A fixed total replaces rewards and outgoing transfers.\n\n"
             + ("English OCR is available." if tesseract() else "The OCR files are missing. Run setup again to restore them.")
             + "\nThis tool is independent of Grinding Gear Games.")
 

@@ -2,15 +2,19 @@
 
 If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What's new in 1.6
+## What's new in 1.7
 
-You can now follow the route over PoE 2 in windowed or borderless mode. Calculate a route, keep the planner open and press **F6** in the game. Clicks pass through the guide.
+Choose one of three routes on the same map.
 
-Open the centered Tab map at your scouting zoom. Stand still and press **F7** to align the numbered crosshairs and blast circles. Each press reads one view. **Press F7 again after moving or panning.** If the planner can't match the map, point at the detonator icon and press **Shift+F7** to pin START by hand.
+- **Chest only** is the default. A shiny currency chest counts as 3.5 regular chests. The planner warns you if a blast also catches a remnant. Mark it **Avoid** to keep it out of the route.
+- **Mid juiced propagation** balances the value of reward stacks against bonuses on later packs.
+- **Max juiced propagation** aims to spread Opulent, Power, Death and Bond early so they reach as many later packs as possible. Remnants with seven or more runes get extra weight as recipients.
 
-Use **F9** for the next charge, **Shift+F9** to go back and **Home** for the whole route. Press **F6** to hide the guide. Check each blast in the game before placing it.
+For Mid and Max, choose **Scout remnants** to continue your current map. With Tab open, press **F7** on the rune bar and again with the reward list open. Press **F9** to calculate. **Find next** highlights unchecked remnants. Double-click to correct the gold borders or rune count.
 
-See the [overlay guide](https://github.com/Baluditor/poe2-expedition-planner#follow-your-route-in-poe-2) for setup and controls.
+Both modes count a rune only once per pack. They flag stacks worth at least one Divine Orb and suggest when to keep or reroll a remnant. The profit totals are estimates. Check the prices and costs in **Profit & prices**.
+
+Older maps open in the closest new mode. Recalculate to compare routes. The [in-game overlay](https://github.com/Baluditor/poe2-expedition-planner#follow-your-route-in-poe-2) still opens with **F6**.
 
 ## First installation
 
