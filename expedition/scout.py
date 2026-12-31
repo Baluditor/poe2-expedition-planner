@@ -442,7 +442,10 @@ class Survey:
             if any(not isinstance(o["name"], str) or type(o["count"]) is not int
                    or not 1 <= o["count"] <= 99 for o in rows):
                 raise ValueError("Invalid reward name or quantity.")
-            return tuple(Reward(o["name"], o["count"], glyphs(o["runes"])) for o in rows)
+            numbers = [o["row"] for o in rows if o.get("row") is not None]
+            if any(type(n) is not int or not 1 <= n <= 99 for n in numbers) or numbers != sorted(set(numbers)):
+                raise ValueError("Invalid reward row numbers.")
+            return tuple(Reward(o["name"], o["count"], glyphs(o["runes"]), o.get("row")) for o in rows)
 
         def point(pair):
             x, y = map(float, pair)
@@ -454,6 +457,10 @@ class Survey:
         for row in data["markers"]:
             row["pos"], row["slots"] = point(row["pos"]), glyphs(row["slots"])
             row["offers"] = rewards(row["offers"])
+            if row.get("selected_reward") is not None:
+                if row["kind"] != "Remnant" or not isinstance(row["selected_reward"], dict):
+                    raise ValueError("Invalid manual reward.")
+                row["selected_reward"] = rewards([row["selected_reward"]])[0]
             if row["kind"] not in KINDS or any(type(j) is not int or not -1 <= j < 10
                                                for j in (row["crown"], row.get("second_crown", -1))):
                 raise ValueError("Unknown marker or invalid gold border.")

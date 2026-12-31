@@ -2,7 +2,7 @@ import json
 import math
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
 from urllib.error import HTTPError
@@ -27,6 +27,8 @@ class Reward:
     name: str
     count: int = 1
     runes: tuple[str, ...] = ()
+    # A recipe can appear on different lines in different panels.
+    row: int | None = field(default=None, compare=False)
 
     @property
     def label(self):
@@ -55,7 +57,7 @@ def possibilities(slots):
 
 
 def read_reward(text):
-    match = re.search(r"(?<!\d)([1-9]\d?|[Il|])\s*[xX×]\s*(.+)", text)
+    match = re.search(r"(?<!\w)([1-9]\d?|[Iil|])\s*[xX×]\s*(.+)", text)
     if not match:
         # A gem with no level can appear on the panel without a quantity.
         name = text.strip()

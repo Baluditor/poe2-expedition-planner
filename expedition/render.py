@@ -38,12 +38,33 @@ def names(markers):
     return ids
 
 
+def reward_row(marker, offer):
+    number = offer.row
+    approximate = False
+    if number is None:
+        # Older scans saved the recognized offers in order but skipped unreadable lines.
+        if marker.source != "OCR" or offer not in marker.offers or any(o.row for o in marker.offers):
+            return ""
+        number = marker.offers.index(offer) + 1
+        approximate = True
+    suffix = "th" if 11 <= number % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{suffix}" + ("?" if approximate else "")
+
+
+def reward_text(marker, offer):
+    row = reward_row(marker, offer)
+    item = offer.name if offer.count == 1 else offer.label
+    return f"{row} · {item}" if row else item
+
+
 def description(index, marker, choice, ids):
     if marker.kind == "Flag" and choice and choice.inherited:
         return "Runic monster   ·   " + " + ".join(choice.inherited)
     if marker.kind != "Remnant":
         return KINDS[marker.kind]
     label = ids[index]
+    if choice and choice.offer:
+        label += "  " + reward_text(marker, choice.offer)
     if choice and choice.size >= 7:
         label += f"  {choice.size} runes"
     if choice and choice.keep:
@@ -51,14 +72,16 @@ def description(index, marker, choice, ids):
     if choice and choice.carry and choice.later:
         label += f"  ★ {choice.carry} → {choice.later}"
     if choice and choice.offer:
-        return f"{label}   {choice.offer.label}"
+        return label
     if choice and choice.manual:
         return f"{label}   Manual value"
-    if marker.offers:
+    if marker.reward_options:
         return f"{label}   Unpriced offers"
     if marker.size() >= 7 and choice and choice.size >= 7:
         return label
-    return f"{label}   {marker.size()} slots" if marker.size() else f"{label}   Unread"
+    if marker.size():
+        return f"{label}   {marker.size()} " + ("slot" if marker.size() == 1 else "slots")
+    return f"{label}   Unread"
 
 
 def step_text(step, survey, route, ids):
@@ -294,7 +317,7 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
         elif i in ids:
             draw.polygon([(x, y-10), (x+10, y), (x, y+10), (x-10, y)],
                          fill=color, outline=BG, width=2)
-            if marker.offers:
+            if marker.reward_options:
                 ring(x, y, 3, BG, BG)
         else:
             ring(x, y, 9, color, color if marker.kind == "Gold" else BG)
@@ -306,9 +329,14 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
             occupied.append(label)
             choice = selected.get(i)
             caption = ids[i]
-            if labels and choice and choice.bonus:
-                caption += " " + choice.carry
-                color = yellow
+            if labels and choice:
+                row = reward_row(marker, choice.offer) if choice.offer else ""
+                if row:
+                    caption += " · " + row
+                elif choice.bonus:
+                    caption += " " + choice.carry
+                if choice.bonus:
+                    color = yellow
             tag(label, caption, color)
     if start and (focus is None or focus == 0):
         x, y = start

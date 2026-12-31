@@ -2,7 +2,7 @@ import math
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -237,7 +237,9 @@ def minimap_icons(frame, scale=1.0, *, crop=True):
 
 def _glyph(tile):
     green = tile[:, :, 1]
-    if cv.countNonZero(cv.inRange(tile[:, :, 0], 135, 255)) < 110:
+    # Purple socket rims are bright blue in this channel, even on empty slots.
+    blue = cv.inRange(tile[:, :, 0], 135, 255)
+    if cv.countNonZero(blue) < 110 or cv.countNonZero(blue[17:-17, 17:-17]) < 45:
         empty = cv.resize(green, (27, 27), interpolation=cv.INTER_AREA)
         if cv.minMaxLoc(cv.matchTemplate(empty, FEATURES["empty"], cv.TM_CCOEFF_NORMED))[1] > .50:
             return ""
@@ -355,9 +357,13 @@ def parchment(frame):
     for level in (137, 88):
         mask = ((gray > level) & (r > b) & (cv.subtract(r, b) < 85)).astype(np.uint8)
         solid = cv.morphologyEx(mask, cv.MORPH_CLOSE, np.ones((3, 25), np.uint8))
-        active = solid.sum(axis=1) > 460
+        # A thin seam can split a wrapped recipe between its runes and its reward.
+        active = (solid.sum(axis=1) > 460).astype(np.uint8)
+        active = cv.morphologyEx(active, cv.MORPH_CLOSE, np.ones((3, 1), np.uint8)).ravel()
         spans = np.flatnonzero(np.diff(np.r_[False, active, False])).reshape(-1, 2)
         rows = []
+        next_top = 201 if abs(frame.shape[0]-1440) <= 3 else None
+        blank = np.full((44, 80), 255, np.uint8)
         for y, z in spans:
             if not 39 <= z-y <= 107 or z < 47:
                 continue
@@ -378,9 +384,15 @@ def parchment(frame):
                 strokes = np.flatnonzero(dark > (z-y)*.57)
                 if strokes.size:
                     left += int(strokes[-1]) + 3
-            if right - left < 80:
-                continue
-            rows.append(gray[z-46:z-2, left:right-4].copy())
+            # At 1440p a standard row takes 63 pixels, including its gutter.
+            # Measure from the previous bottom since long recipes can wrap.
+            if next_top is not None:
+                gap = y - next_top
+                missing = round(gap / 63)
+                if missing > 0 and abs(gap - missing*63) <= 5:
+                    rows.extend([blank]*missing)
+            next_top = z+11
+            rows.append(gray[z-46:z-2, left:right-4].copy() if right-left >= 80 else blank)
         if rows:
             return rows
     return []
@@ -390,11 +402,31 @@ def ocr_rows(rows):
     engine = tesseract()
     if not engine or not rows:
         return ()
-    sheet = np.full((len(rows)*64, 700), 255, np.uint8)
+    stride, scale = 64, 2
+    sheet = np.full((len(rows)*stride, 700), 255, np.uint8)
     for i, line in enumerate(rows):
         ink = np.where(line < np.median(line)*.62, 0, 255).astype(np.uint8)
-        sheet[i*64+10:i*64+10+len(ink), 14:14+ink.shape[1]] = ink
-    bitmap = cv.imencode(".png", cv.resize(sheet, None, fx=2, fy=2, interpolation=cv.INTER_CUBIC))[1]
-    result = _read_text(engine, bitmap.tobytes(), "6")
-    readings = (read_reward(line) for line in result.decode("utf-8", "replace").splitlines())
-    return tuple(dict.fromkeys(r for r in readings if r))
+        top = i*stride+10
+        sheet[top:top+len(ink), 14:14+ink.shape[1]] = ink
+    bitmap = cv.imencode(".png", cv.resize(sheet, None, fx=scale, fy=scale, interpolation=cv.INTER_CUBIC))[1]
+    result = _read_text(engine, bitmap.tobytes(), "6", "-c", "tessedit_create_tsv=1")
+    # Tesseract can skip a line entirely. Match words to the original panel
+    # by height on the sheet so a missed reward never renumbers the rest.
+    words = [[] for _ in rows]
+    for line in result.decode("utf-8", "replace").splitlines():
+        fields = line.split("\t", 11)
+        if len(fields) != 12 or fields[0] != "5":
+            continue
+        try:
+            left, top, _, height = map(int, fields[6:10])
+        except ValueError:
+            continue
+        index = (top + height//2) // (stride*scale)
+        if 0 <= index < len(rows):
+            words[index].append((left, fields[11]))
+    offers = []
+    for number, line in enumerate(words, 1):
+        reward = read_reward(" ".join(text for _, text in sorted(line)))
+        if reward:
+            offers.append(replace(reward, row=number))
+    return tuple(offers)

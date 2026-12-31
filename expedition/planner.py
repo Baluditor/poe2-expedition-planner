@@ -48,6 +48,11 @@ class Marker:
 
     # A manual count also works when the screenshot only shows the Tab map.
     slot_count: int | None = None
+    selected_reward: Reward | None = None
+
+    @property
+    def reward_options(self):
+        return (self.selected_reward,) if self.selected_reward else self.offers
 
     @property
     def marked(self):
@@ -78,7 +83,7 @@ class Marker:
             return False
         if not self.marked:
             return self.frames is None
-        return not any(all(self.bordered(offer)) for offer in self.offers or (None,))
+        return not any(all(self.bordered(offer)) for offer in self.reward_options or (None,))
 
 
 def scout_status(markers):
@@ -147,7 +152,7 @@ class Pick:
 def _profit_options(marker, prices, mode, profit):
     """Choose one real stack per remnant. A fixed total replaces its own loot and transfer."""
     if marker.value_ex is not None:
-        offer = marker.offers[0] if len(marker.offers) == 1 else None
+        offer = marker.reward_options[0] if len(marker.reward_options) == 1 else None
         return [(Pick(marker.value_ex, offer, manual=True, size=marker.size(offer)), ())]
     if marker.kind != "Remnant":
         value = {"Gold": profit.rare, "Chest": profit.regular, "Mystery": profit.mystery,
@@ -155,7 +160,7 @@ def _profit_options(marker, prices, mode, profit):
         return [(Pick(value), ())]
 
     base = profit.juiced_base if mode == HIGH else 0
-    quotes = [(offer, offer.value(prices)) for offer in marker.offers]
+    quotes = [(offer, offer.value(prices)) for offer in marker.reward_options]
     priced = any(price is not None for _, price in quotes)
     divine = prices.get("divineorb")
     options = []

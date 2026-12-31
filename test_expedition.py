@@ -7,6 +7,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import cv2 as cv
@@ -17,11 +18,12 @@ from expedition.planner import (CHESTS, HIGH, MID, MODES, Marker, Profit, Settin
                                 currency_counts, evaluate_placements, pick, plan, scout_status)
 from expedition.preferences import Preferences
 from expedition.render import (View, currency_text, export_screenshot, fit, map_image, names, rune_note,
-                               step_text, step_value, strategy_text)
+                               reward_row, reward_text, step_text, step_value, strategy_text)
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, analyze_frame, nearest, translation
 from expedition.terrain import Terrain, wall_at, wall_stroke
-from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, player_crosses, rune_bars
+from expedition.vision import (FEATURES, Bar, Icon, _glyph, charge_count, minimap_icons, ocr_rows, parchment,
+                               player_crosses, rune_bars)
 
 
 def example_frame(survey):
@@ -1157,6 +1159,165 @@ def draw_player(frame, x, y, center=(25, 82, 205)):
         cv.line(frame, (x-3, y-2*dx), (x+3, y+2*dx), center, 2)
         for dy in (-1, 1):
             cv.circle(frame, (x+dx*3, y+dy*2), 1, (30, 180, 246), -1)
+
+
+class RewardRowTests(unittest.TestCase):
+    def test_wrapped_recipe_is_one_row_and_purple_rims_can_be_empty(self):
+        frame = np.zeros((1440, 800, 3), np.uint8)
+        frame[203:254, 67:714] = frame[255:300, 67:714] = (165, 184, 203)
+        panel = parchment(frame)
+        self.assertEqual(len(panel), 1)
+        self.assertGreater(panel[0].shape[1], 600)
+        slot = np.zeros((68, 68, 3), np.uint8)
+        slot[:, :, 1] = cv.resize(FEATURES["empty"], (68, 68))
+        cv.circle(slot, (34, 34), 29, (200, 80, 143), 2)
+        self.assertEqual(_glyph(slot), "")
+        self.assertEqual(read_reward("ix Transcendent Alloy").runes[6], "Death")
+        self.assertIsNone(read_reward("prefix Transcendent Alloy"))
+
+    def test_ocr_keeps_gaps_and_repeated_rewards_in_physical_order(self):
+        def word(y, x, text):
+            return f"5\t1\t1\t1\t1\t1\t{x}\t{y}\t40\t30\t85\t{text}\n"
+        output = "".join(word(y, x, text) for y in (40, 296, 424)
+                         for x, text in [(250, "Orb"), (5, "1x"), (80, "Chaos")])
+        rows = [np.full((44, 500), 255, np.uint8)]*4
+        with patch("expedition.vision.tesseract", return_value="engine"), \
+                patch("expedition.vision._read_text", return_value=output.encode()):
+            offers = ocr_rows(rows)
+        self.assertEqual([o.row for o in offers], [1, 3, 4])
+        self.assertEqual(offers[1], read_reward("1x Chaos Orb"))
+        m = Marker((5, 6), offers=offers, source="OCR")
+        self.assertEqual(reward_text(m, offers[1]), "3rd · Chaos Orb")
+
+    def test_estimates_only_for_legacy_scans_and_ordinal_suffixes(self):
+        offers = (Reward("Greater Jeweller's Orb"), Reward("Chaos Orb", 2))
+        m = Marker((5, 6), offers=offers, source="OCR")
+        self.assertEqual(reward_text(m, offers[1]), "2nd? · 2x Chaos Orb")
+        m.source = "Runes"
+        self.assertEqual(reward_text(m, offers[0]), "Greater Jeweller's Orb")
+        for n, label in ((1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"),
+                         (12, "12th"), (13, "13th"), (21, "21st")):
+            self.assertEqual(reward_row(m, replace(offers[0], row=n)), label)
+
+    def test_selected_reward_survives_reload_and_restores_automatic_options(self):
+        offers = (Reward("Chaos Orb", row=2), Reward("Divine Orb", row=4))
+        selected = replace(read_reward("1x Transcendent Alloy"), row=3)
+        m = Marker((9, 0), offers=offers, source="OCR", selected_reward=selected, crown=6)
+        self.assertFalse(m.needs_scout)
+        settings = Settings(2, 10, 1, MID)
+        prices = {"chaosorb": 20, "divineorb": 200, "transcendentalloy": 2}
+        s = Survey([m, Marker((18, 0))], (0, 0), unmatched=[offers])
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)/"manual.json"
+            s.save(path, settings)
+            saved, _ = Survey.load(path)
+            data = json.loads(path.read_text())
+            data["markers"][0]["selected_reward"]["row"] = -2
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "row numbers"):
+                Survey.load(path)
+        self.assertEqual([o.row for o in saved.unmatched[0]], [2, 4])
+        self.assertEqual([o.row for o in saved.markers[0].offers], [2, 4])
+        route = plan(saved.start, saved.markers, settings, prices)
+        self.assertEqual(route.choices[0].offer.row, 3)
+        self.assertEqual(route.choices[0].price, 2)
+        self.assertEqual(route.choices[0].carry, "Death")
+        self.assertIn("R1  3rd · Transcendent Alloy", step_text(route.steps[0], saved, route, names(saved.markers)))
+        saved.markers[0].selected_reward = None
+        self.assertEqual(pick(saved.markers[0], prices, MID).offer.row, 4)
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows desktop")
+class RewardPickerTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        from expedition.app import Planner
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        with patch.object(Preferences, "load", return_value=Preferences()), \
+                patch("expedition.app.market_prices", return_value=({"greaterjewellersorb": 25, "chaosorb": 4}, ())):
+            self.app = Planner(self.root)
+        self.app.mode.set(HIGH)
+
+    def test_both_context_menus_and_manual_choice_while_scouting(self):
+        import tkinter as tk
+        app = self.app
+        app.survey = Survey([Marker((180, 180)), Marker((270, 180), "Chest")], (100, 100))
+        app.view = View(1, 0, 0)
+        app.refresh()
+        app.set_busy("Scouting")
+        app.scout_start_frame, app.solve_after = 0, False
+        menus = []
+        event = SimpleNamespace(x=180, y=180, x_root=0, y_root=0)
+        with patch.object(tk.Menu, "tk_popup", lambda menu, *pos: menus.append(menu)), \
+                patch.object(app.rows, "identify_row", side_effect=app.rows.get_children()), \
+                patch.object(app, "select_manually") as choose:
+            app.context(event)
+            app.row_context(event)
+            app.row_context(event)
+            self.assertEqual(len(menus), 2)
+            for menu in menus:
+                self.assertEqual(menu.entrycget(0, "label"), "Select manually")
+                menu.invoke(0)
+                choose.assert_called_with(0)
+            self.assertEqual(choose.call_count, 2)
+        picker = app.select_manually(0)
+        picker.search.set("transcendent alloy")
+        self.assertEqual(len(picker.table.get_children()), 1)
+        picker.borders[0].set("7")
+        picker.row.set("0")
+        picker.confirm.invoke()
+        self.assertIsNone(app.survey.markers[0].selected_reward)
+        picker.row.set("1")
+        picker.confirm.invoke()
+        with patch("expedition.capture.held", return_value=False):
+            for kind in ("Frame", "Scouting"):
+                incoming = Survey([Marker((180, 180)), Marker((270, 180), "Chest")], (100, 100), frames=1)
+                app.events.put((kind, incoming))
+                app.poll()
+                m = app.survey.markers[0]
+                self.assertEqual(m.marked, ("7",))
+                self.assertFalse(m.needs_scout)
+                self.assertEqual(app.rows.item(app.rows.get_children()[0], "values")[1],
+                                 "✓ 1st · Transcendent Alloy")
+        picker = app.select_manually(0)
+        picker.auto.invoke()
+        self.assertIsNone(app.survey.markers[0].selected_reward)
+
+    def test_display_and_override_follow_the_calculated_pick(self):
+        app = self.app
+        offers = (Reward("Greater Jeweller's Orb", 1, ("Power",), 1), Reward("Chaos Orb", 1, ("Time",), 2))
+        markers = [Marker((9, 0), slots=("Power",), crown=0), Marker((18, 0), crown=0, offers=offers, source="OCR"),
+                   Marker((27, 0)), Marker((36, 0))]
+        app.survey = Survey(markers, (0, 0))
+        app.charges.set("4")
+        app.reach.set("10")
+        app.radius.set("1")
+        app.refresh()
+
+        def second():
+            return app.rows.item(app.rows.get_children()[1], "values")[1]
+
+        self.assertEqual(second(), "1st · Greater Jeweller's Orb")
+        app.route = plan((0, 0), markers, app.settings(), app.prices)
+        original = app.route.centers
+        app.refresh()
+        self.assertEqual(second(), "2nd · Chaos Orb")
+        app.show_tab("Route")
+        self.assertIn("R2  2nd · Chaos Orb", second())
+        app.rows.selection_set(app.rows.get_children()[1])
+        app.select_row()
+        self.assertTrue(app.detail.cget("text").startswith("Take 2nd · Chaos Orb"))
+        picker = app.select_manually(1)
+        picker.table.selection_set("0")
+        picker.show()
+        picker.confirm.invoke()
+        self.assertEqual(app.route.centers, original)
+        self.assertIn("R2  1st · Greater Jeweller's Orb", second())
+        self.assertEqual(markers[1].offers, offers)
+        app.select_manually(1).auto.invoke()
+        self.assertIn("R2  2nd · Chaos Orb", second())
 
 
 class ScoutingTests(unittest.TestCase):

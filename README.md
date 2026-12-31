@@ -86,6 +86,22 @@ When you open an older map or saved preference, chest and Low strategies open as
 
 The status line shows the scan number, the matched remnant and the slots or rewards read. Empty gold slots may need the reward list before the checked count changes. If the player X is hidden, the planner assumes the map is centered. Recenter the Tab map and try again if a scan misses.
 
+### Choose the reward in game
+
+Count down from the top of **Runeshape Combinations**. For **R3  1st · Transcendent Alloy**, take the first reward at R3. A recipe that wraps onto two lines still counts as one row. **Markers** previews each remnant on its own. Calculate the route to see the final picks, which can change when a different reward passes a useful rune to later packs. Select a row for the rune details.
+
+An older save may show **2nd?**. The planner only knows the order of the rewards it recognized in that scan. Check the name in game or press **F7** on the full list again to confirm the row.
+
+### Select a reward manually
+
+Right-click a remnant on the map or in **Markers** and choose **Select manually**. This works while scouting. You can also right-click a charge in **Route** and choose the remnant it covers.
+
+Pick a scanned reward or search the catalog by item or rune. If the scan missed a reward, you can enter its game row and correct the gold slots. Count slots from the left. Click **Use reward**. A check mark beside the reward in **Markers** means you chose it manually. The planner keeps the other offers and updates the current route's value without moving charges.
+
+Your pick survives rescans and saved maps. Choose **Select manually → Use automatic** to let the planner compare offers again. After a reroll, use **Edit → Clear after reroll** and rescan.
+
+### Import saved captures
+
 To scout from saved captures, choose **Map menu → Scout from screenshots / clip**. Keep the same in-game map zoom and include at least three shared icons. The planner leaves uncertain readings unassigned. If a remnant is missing, finish scouting, right-click to add it and scout again. Use **Add screenshots / clip** to extend the map or **Record new map** to start over.
 
 If you skip some borders, the result is a partial estimate. A checked border alone doesn't confirm a market price.

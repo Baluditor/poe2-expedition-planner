@@ -79,7 +79,8 @@ def self_test(root):
 
     line = Image.new("L", (420, 46), 230)
     ImageDraw.Draw(line).text((12, 4), "1x Chilling Flux", font=ImageFont.truetype("segoeui.ttf", 28), fill=15)
-    assert ocr_rows([np.asarray(line)])[0].name == "Chilling Flux"
+    offer, = ocr_rows([np.full_like(line, 255), np.asarray(line)])
+    assert offer.name == "Chilling Flux" and offer.row == 2
     box = Image.new("RGB", (50, 34))
     ImageDraw.Draw(box).text((25, 16), "19", font=ImageFont.truetype("segoeuib.ttf", 18),
                              fill="white", anchor="mm")

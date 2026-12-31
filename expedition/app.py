@@ -15,8 +15,9 @@ from .overlay import GameOverlay
 from .planner import (CHESTS, CURRENCY, MID, KINDS, MODES, PROPAGATION_MODES, RUNE_WEIGHT,
                       Marker, Profit, Settings, evaluate_placements, pick, plan, scout_status)
 from .preferences import Preferences
+from .reward_picker import RewardPicker
 from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, WALL_INK, View, chest_points, currency_text, description,
-                     export_map, export_screenshot, fit, map_image, names, rune_note, step_text,
+                     export_map, export_screenshot, fit, map_image, names, reward_text, rune_note, step_text,
                      step_value, strategy_text)
 from .rewards import ROOT, market_prices, possibilities, read_reward
 from .scout import Survey, file_frames
@@ -239,6 +240,7 @@ class Planner:
         self.rows.pack(side="left", fill="both", expand=True)
         self.rows.bind("<<TreeviewSelect>>", self.select_row)
         self.rows.bind("<Double-1>", lambda e: self.edit_selection())
+        self.rows.bind("<Button-3>", self.row_context)
         board = tk.Frame(body, bg=PANEL)
         board.pack(side="left", fill="both", expand=True)
         self.header, self.tools, self.body, self.side, self.board = header, tools, body, side, board
@@ -435,6 +437,11 @@ class Planner:
         self.scan("Scouting", lambda: live_frames(self.stop, False))
         self.tell("Map locked. Keep the orange X visible on Tab. Press F7 on the rune bar and rewards. F9 calculates.", GOLD)
 
+    def marker_choice(self, index):
+        if self.route and index in self.route.choices:
+            return self.route.choices[index]
+        return pick(self.survey.markers[index], self.prices, self.mode.get(), profit=self.profit)
+
     def refresh(self):
         survey, route = self.survey, self.route
         review = survey.terrain and survey.terrain.source == "Bounds"
@@ -463,7 +470,7 @@ class Planner:
                               f"   •   {route.remnants}/{count} remnants   •   {checked}")
         else:
             self.summary.config(text="Scout the remnants" if missing or not count else "Remnants checked", fg=LILAC)
-            sources = sum(any(m.transfers(o) for o in m.offers or (None,))
+            sources = sum(any(m.transfers(o) for o in m.reward_options or (None,))
                           for m in survey.markers if m.kind == "Remnant" and not m.avoid and m.value_ex is None)
             self.tally.config(text=f"{checked}   •   {sources} with priority runes in gold slots"
                               + ("\nGold ?   Check border      Green ✓   Checked" if count else ""))
@@ -490,10 +497,15 @@ class Planner:
             for i in order:
                 marker = survey.markers[i]
                 chosen = route and i in route.choices
-                p = route.choices[i] if chosen else pick(marker, self.prices, self.mode.get(), profit=self.profit)
-                text = description(i, marker, p, ids)
-                if i in ids:
-                    text = text.removeprefix(ids[i]).strip()
+                p = self.marker_choice(i)
+                if p.offer:
+                    text = reward_text(marker, p.offer)
+                    if marker.selected_reward:
+                        text = "✓ " + text
+                elif i in ids and not chests and marker.slots and not marker.offers and not p.manual:
+                    text = "Scan reward list with F7"
+                else:
+                    text = description(i, marker, p, ids).removeprefix(ids.get(i, "")).strip()
                 if marker.avoid:
                     value = "Avoid"
                 elif chests:
@@ -502,10 +514,6 @@ class Planner:
                     value = "Scout"
                 else:
                     value = ("~" if p.price is None or p.bonus else "") + f"{p.points:.2f} ex"
-                    if not chosen and marker.kind == "Remnant":
-                        transfers = dict.fromkeys(r for o in marker.offers or (None,) for r in marker.transfers(o))
-                        if transfers:
-                            text = "★ " + " / ".join(transfers)
                 if not chests and marker.needs_scout:
                     tag = "scout"
                 elif chosen or (not chests and i in ids and not marker.avoid and not route):
@@ -538,7 +546,9 @@ class Planner:
             elif missing:
                 note += "Use Scout remnants. Press F7 on the rune bar before opening the reward list, then F7 on the list."
             else:
-                note += "Take Opulent early. Save 7+ runes for later. ★ shows how many packs gain the rune. "
+                note += "Count reward rows from the top. " + (
+                    "Select a remnant to see its rune bonus." if route else
+                    "Markers preview individual rewards. Calculate a route for the final picks.")
             if route:
                 forgone = sum(p.forgone_quote for p in route.choices.values())
                 if forgone:
@@ -562,33 +572,47 @@ class Planner:
             self.highlight = self.targets[selected[0]]
             if self.highlight is not None:
                 m = self.survey.markers[self.highlight]
-                choice = self.route.choices.get(self.highlight) if self.route else None
+                on_route = self.route and self.highlight in self.route.choices
+                choice = self.marker_choice(self.highlight)
                 slots = slot_text(m, choice)
-                text = f"{m.source}   {slots}\n" if slots else ""
-                if m.offers:
-                    if choice and choice.offer:
-                        text += ("Unpriced " if choice.price is None and not choice.manual else "Take ") + choice.offer.label
+                text = ""
+                if m.reward_options:
+                    if choice.offer:
+                        prefix = "Take " if on_route else ("Off route · " if self.route or m.avoid else "Preview · ")
+                        if m.selected_reward and not self.route:
+                            prefix = "Manual · "
+                        text = prefix + reward_text(m, choice.offer)
                         if choice.price is not None:
                             text += f"   {choice.price:.2f} ex"
+                        elif not choice.manual:
+                            text += "   Unpriced"
+                        if m.selected_reward:
+                            text += "\nManual pick. Right-click to change it or return to automatic."
+                        elif choice.offer.row is None and m.source == "OCR":
+                            text += "\n? Estimated row. Scan the list again with F7 to confirm."
+                        elif choice.offer.row is None and m.source == "Runes":
+                            text += "\nScan the reward list with F7 to get the row."
                     else:
-                        text += "   /   ".join(o.label for o in m.offers[:2])
-                        if len(m.offers) > 2:
-                            text += f"  ·  Edit to see all {len(m.offers)} offers."
+                        text += "   /   ".join(reward_text(m, o) for o in m.reward_options[:2])
+                        if len(m.reward_options) > 2:
+                            text += f"  ·  Edit to see all {len(m.reward_options)} offers."
                 elif m.slots:
                     text += f"{len(possibilities(m.slots))} potential recipes. Open the list to verify."
                 else:
                     text += KINDS[m.kind] + ". Double-click to edit."
+                if slots:
+                    text += f"\nSlots   {slots}"
                 if m.needs_scout and self.mode.get() != CHESTS:
-                    text = "Scout this remnant. Check the gold borders before opening the reward list.\n" + text
-                elif choice and m.kind == "Remnant":
+                    text += "\nScout this remnant. Check the gold borders before opening the reward list."
+                elif m.kind == "Remnant" and on_route:
                     if choice.inherited:
                         text += "\nInherits " + " + ".join(choice.inherited)
                     tip = rune_note(m, choice, self.mode.get())
                     if tip:
                         text += "\n" + tip
-                    elif choice.bonus:
-                        text += f"\n★ {choice.carry} → {choice.later} later remnants (+~{choice.bonus:.2f} ex)."
-                elif choice and choice.inherited:
+                elif m.kind == "Remnant" and not self.route and choice.offer and not m.avoid:
+                    text += "\nCalculate a route for the final pick."
+                elif choice.inherited:
                     text = "Runic monster pack. Inherits " + " + ".join(choice.inherited)
                 self.detail.configure(text=text)
             else:
@@ -974,8 +998,72 @@ class Planner:
         self.tell("Ready.")
         self.draw()
 
+    def reward_menu(self, menu, indices):
+        if self.mode.get() not in PROPAGATION_MODES or self.busy not in ("", "Scouting"):
+            return False
+        ids = names(self.survey.markers)
+        stones = [i for i in indices if i in ids]
+        if not stones:
+            return False
+        if len(stones) == 1:
+            menu.add_command(label="Select manually", command=lambda: self.select_manually(stones[0]))
+        else:
+            choices = tk.Menu(menu, tearoff=False)
+            for i in stones:
+                choices.add_command(label=ids[i], command=lambda i=i: self.select_manually(i))
+            menu.add_cascade(label="Select manually", menu=choices)
+        return True
+
+    def row_context(self, event):
+        row = self.rows.identify_row(event.y)
+        if not row or row not in self.targets or self.drawing:
+            return
+        if self.tab == "Route" and self.route:
+            indices = self.route.steps[self.rows.index(row)].hits
+        else:
+            indices = (self.targets[row],)
+        menu = tk.Menu(self.root, tearoff=False)
+        if self.reward_menu(menu, indices):
+            self.rows.selection_set(row)
+            self.rows.focus(row)
+            menu.tk_popup(event.x_root, event.y_root)
+
+    def select_manually(self, index):
+        if self.busy not in ("", "Scouting") or index not in names(self.survey.markers):
+            return
+        self.highlight = index
+        self.draw()
+        marker = self.survey.markers[index]
+        name = names(self.survey.markers)[index]
+
+        def apply(offer, frames):
+            if self.busy not in ("", "Scouting"):
+                return False
+            # A scouting preview may have replaced the marker since the menu opened.
+            current = self.survey.markers[index]
+            old = current.selected_reward, current.frames
+            current.selected_reward, current.frames = offer, frames
+            try:
+                self.reprice((self.prices, self.missing))
+            except ValueError as exc:
+                current.selected_reward, current.frames = old
+                self.tell(str(exc), GOLD)
+                return False
+            self.refresh()
+            message = (f"{name} · {reward_text(current, offer)} selected manually."
+                       if offer else f"{name} · Automatic reward selection restored.")
+            if self.route:
+                message += " Updated the current placements. Calculate again to compare routes."
+            elif self.busy == "Scouting":
+                message += " Scouting is still active."
+            self.tell(message, AQUA)
+            return True
+
+        return RewardPicker(self.dialog("Select manually"), marker, name, self.marker_choice(index),
+                            self.prices, apply, button, label, entry)
+
     def context(self, event):
-        if self.busy or not self.view:
+        if self.busy not in ("", "Scouting") or not self.view:
             return
         p = self.view.world(event.x, event.y)
         if self.drawing:
@@ -990,6 +1078,17 @@ class Planner:
             self.refresh()
         menu = tk.Menu(self.root, tearoff=False)
         charge = self.charge_at(event)
+        hit = self.hit(event)
+        indices = (hit,) if hit is not None else ()
+        if charge is not None and hit not in names(self.survey.markers):
+            indices = self.route.steps[charge].hits
+        manual = self.reward_menu(menu, indices)
+        if self.busy == "Scouting":
+            if manual:
+                menu.tk_popup(event.x_root, event.y_root)
+            return
+        if manual:
+            menu.add_separator()
         if charge is not None:
             pts = self.positions()
             menu.add_command(label=f"Remove charge {charge+1}", command=lambda: self.change_positions(
@@ -1034,8 +1133,8 @@ class Planner:
         m = self.survey.markers[i]
         win = self.dialog("Edit marker")
         label(win, KINDS[m.kind], LILAC, 15, True).pack(anchor="w")
-        offers = list(m.offers)
-        choice = self.route.choices.get(i) if self.route else None
+        offers = list(m.reward_options)
+        choice = self.marker_choice(i)
         borders = []
         if m.kind == "Remnant" and self.mode.get() != CHESTS:
             label(win, slot_text(m, choice) or "No rune strip read yet", MUTED,
@@ -1068,7 +1167,7 @@ class Planner:
                 for box, j in zip(borders, (m.crown, m.second_crown)):
                     box.set(f"Slot {j+1}" if j >= 0 else "None")
             button(controls, "Use scan", restore).pack(side="left")
-            if choice:
+            if self.route and i in self.route.choices:
                 tip = rune_note(m, choice, self.mode.get())
                 if tip:
                     label(win, tip, AQUA, wraplength=490, justify="left").pack(anchor="w", pady=(1, 4))
@@ -1083,10 +1182,10 @@ class Planner:
             listing.pack(side="left", fill="x", expand=True)
             for o in offers:
                 val = o.value(self.prices)
-                selected = choice is not None and choice.offer == o
+                selected = choice.offer is o
                 price = "Unpriced" if val is None else f"{val:.2f} ex"
                 transfer = " + ".join(m.transfers(o))
-                listing.insert("end", ("✓ " if selected else "  ") + f"{o.label}    {price}"
+                listing.insert("end", ("✓ " if selected else "  ") + f"{reward_text(m, o)}    {price}"
                                + (f"   ★ {transfer}" if transfer else ""))
                 if selected:
                     listing.itemconfigure("end", fg=AQUA)
@@ -1144,9 +1243,11 @@ class Planner:
                         messagebox.showerror("Reward", "Use a known recipe and quantity, or enter a fixed score.", parent=win)
                         return
                     m.offers, m.source = (reward,), "Manual"
+                    m.selected_reward = None
                 elif attach and attach.current() > 0:
                     m.offers = self.survey.unmatched.pop(attach.current()-1)
                     m.source = "Manual"
+                    m.selected_reward = None
                 if shiny is not None and shiny.get() != (m.kind == "Gold"):
                     m.kind = "Gold" if shiny.get() else "Chest"
                     m.source = "Manual"
@@ -1446,6 +1547,12 @@ class Planner:
                 self.calculate()
         while not self.events.empty():
             kind, data = self.events.get()
+            if self.busy == "Scouting" and kind in ("Frame", "Scouting"):
+                # Locked maps keep the same marker order. Retain manual changes
+                # made since the worker took its copy, including on the final frame.
+                for current, incoming in zip(self.survey.markers, data.markers, strict=True):
+                    incoming.selected_reward = current.selected_reward
+                    incoming.frames = current.frames
             if (kind in ("Frame", "Screenshot") and self.busy != "Scouting"
                     and self.read_count and data.charges is not None):
                 self.charges.set(str(data.charges))
@@ -1601,7 +1708,7 @@ class Planner:
                     self.find_unread()
                     return
             refresh = (settings.mode in PROPAGATION_MODES and self.defaults.auto_prices
-                       and any(m.offers and not m.avoid and m.value_ex is None for m in s.markers))
+                       and any(m.reward_options and not m.avoid and m.value_ex is None for m in s.markers))
             league = self.league
             quotes = (self.prices, self.missing)
             self.tell("Comparing currency chest routes…" if settings.mode == CHESTS else

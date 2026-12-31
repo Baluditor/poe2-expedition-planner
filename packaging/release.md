@@ -2,6 +2,14 @@
 
 Coming from 1.2 through 1.8? Choose **Map menu → Check for updates**. Save your map, then close and reopen the planner when the download finishes.
 
+## Reward rows and manual picks in 1.9.2
+
+The planner now shows the game row and item name first. **1st · Transcendent Alloy** means the first entry in Runeshape Combinations. Count from the top, even when a recipe wraps onto two lines. Older scans show a question mark after estimated row numbers. Press **F7** on the full list to confirm them.
+
+Right-click a remnant on the map or in **Markers** and choose **Select manually**. You can do this while scouting. Choose a scanned reward or search the catalog, enter the game row if you know it and click **Use reward**. Manual picks survive rescans and saved maps. Choose **Use automatic** to compare offers again.
+
+Fixed missed rewards on wrapped recipes and purple socket bars. The reader also handles a common misreading of the quantity **1x**. Unreadable text on one row no longer shifts the numbers below it.
+
 ## Scouting fix in 1.9.1
 
 **Scout remnants** follows the orange player X on a panned Tab map. Keep the X visible and use the same map zoom you recorded with. If the X is hidden, recenter the map first.
