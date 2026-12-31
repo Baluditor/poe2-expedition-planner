@@ -47,6 +47,10 @@ def self_test(root):
     app.screenshot_example()
     root.update()
     assert app.route.remnants == 13
+    app.wall_button.invoke()
+    assert app.drawing
+    app.toggle_walls()
+    assert not app.drawing and app.route.remnants == 13
     assert app.mode.get() == HIGH
     assert any("Opulent" in p.inherited and p.size >= 7 for p in app.route.choices.values())
     app.overlay_button.invoke()
@@ -57,6 +61,13 @@ def self_test(root):
     assert not app.overlay.enabled
     assert app.route.net_profit is not None
     assert currency_counts(app.survey.markers, app.route)["Gold"] == (2, 2)
+    app.wall_button.invoke()
+    x, y = map(round, app.survey.start)
+    app.change_walls((((x+60, y-35), (x+60, y+35)),))
+    assert app.route is None and not app.settings().terrain.clear((x, y), (x+100, y))
+    app.undo_wall.invoke()
+    assert not app.survey.walls
+    app.toggle_walls()
     assert ClientRect(1, 0, 0, 640, 480).capture_region()["width"] == 640
     survey, settings = Survey.load(ROOT / "barren_atoll.json")
     route = plan(survey.start, survey.markers, settings, {})

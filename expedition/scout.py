@@ -137,11 +137,31 @@ class Survey:
     _last_offers: tuple[Reward, ...] = ()
     terrain: Terrain | None = None
 
+    @property
+    def walls(self):
+        return self.terrain.walls if self.terrain else ()
+
+    def set_walls(self, walls):
+        previous = self.terrain
+        if previous is None or previous.source == "Sketch":
+            points = [m.pos for m in self.markers]
+            if self.start:
+                points.append(self.start)
+            updated = Terrain.sketch(points, walls)
+        else:
+            updated = previous.with_walls(walls)
+        if (self.start and updated and not updated.allows(self.start)
+                and (previous is None or previous.allows(self.start))):
+            raise ValueError("That wall covers START. Draw around the detonator or move START first.")
+        self.terrain = updated
+
     def scan_terrain(self):
         previous = self.terrain
         self.terrain = Terrain.scan(self.background, self.origin, self.markers, self.start)
-        if previous and previous.source == "Manual" and self.terrain:
-            self.terrain.retain_edits(previous)
+        if previous and self.terrain:
+            if previous.source == "Manual":
+                self.terrain.retain_edits(previous)
+            self.terrain = self.terrain.with_walls(previous.walls)
 
     def landmarks(self):
         icons = [Icon(m.kind, *m.pos, 1) for m in self.markers]

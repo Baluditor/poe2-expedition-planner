@@ -2,12 +2,39 @@
 import base64
 import math
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cached_property
 
 import cv2 as cv
 import numpy as np
 
-from .mosaic import BACKGROUND, LIMIT
+from .mosaic import BACKGROUND, LIMIT, map_bounds
+
+
+WALL_WIDTH = 8
+Wall = tuple[tuple[int, int], ...]
+
+
+def wall_stroke(points) -> Wall:
+    """Keep corners in map coordinates and discard redundant mouse samples."""
+    path = np.rint(points).astype(np.int32)
+    simple = cv.approxPolyDP(path, .75, False).reshape(-1, 2)
+    return tuple(map(tuple, simple.tolist()))
+
+
+def wall_at(walls, point, tolerance):
+    """Pick the nearest segment, preferring the latest stroke on a tie."""
+    x, y = point
+    result = None
+    for i, wall in enumerate(walls):
+        for (u, v), (a, b) in zip(wall, wall[1:]):
+            dx, dy = a-u, b-v
+            t = ((x-u)*dx+(y-v)*dy) / max(1, dx*dx+dy*dy)
+            t = min(1, max(0, t))
+            d = math.hypot(x-u-t*dx, y-v-t*dy)
+            if d <= tolerance:
+                result, tolerance = i, d
+    return result
 
 
 def _disk(radius):
@@ -68,9 +95,33 @@ class Terrain:
     ground: np.ndarray
     origin: tuple[int, int]
     source: str = "Manual"
+    walls: tuple[Wall, ...] = ()
 
     def copy(self):
-        return Terrain(self.ground.copy(), self.origin, self.source)
+        return replace(self, ground=self.ground.copy())
+
+    def with_walls(self, walls):
+        return replace(self, walls=tuple(walls))
+
+    @classmethod
+    def sketch(cls, points, walls):
+        """Give a marker-only map room to route around the ends of its walls."""
+        if not walls:
+            return None
+        x, y, u, v = map_bounds([*points, *(p for wall in walls for p in wall)], padding=224)
+        if (u-x)*(v-y) > LIMIT:
+            raise ValueError("This wall is too far from the map. Zoom in and draw closer to the markers.")
+        return cls(np.ones((v-y, u-x), np.uint8), (x, y), "Sketch", walls)
+
+    @cached_property
+    def walkable(self):
+        # Keep the outline and brush edits intact when a wall is removed.
+        if not self.walls:
+            return self.ground
+        mask = self.ground.copy()
+        paths = [np.int32(wall) - np.int32(self.origin) for wall in self.walls]
+        cv.polylines(mask, paths, False, 0, WALL_WIDTH)
+        return mask
 
     def retain_edits(self, old):
         # Extensions use the same world coordinates even when the image origin changes.
@@ -80,6 +131,7 @@ class Terrain:
         v = min(self.ground.shape[0], dy + old.ground.shape[0])
         if x < u and y < v:
             self.ground[y:v, x:u] = old.ground[y-dy:v-dy, x-dx:u-dx]
+            self.__dict__.pop("walkable", None)
             self.source = "Manual"
 
     @classmethod
@@ -103,7 +155,7 @@ class Terrain:
     def allows(self, point):
         x, y = self.pixel(point)
         h, w = self.ground.shape
-        return 0 <= x < w and 0 <= y < h and bool(self.ground[y, x])
+        return 0 <= x < w and 0 <= y < h and bool(self.walkable[y, x])
 
     def clear(self, a, b):
         """Check the link and its endpoints. The blast itself may extend over a wall."""
@@ -114,7 +166,7 @@ class Terrain:
         h, w = self.ground.shape
         if left < 0 or top < 0 or right > w or bottom > h:
             return False
-        tile = self.ground[top:bottom, left:right]
+        tile = self.walkable[top:bottom, left:right]
         if cv.countNonZero(tile) == tile.size:
             return True
         if not tile[y-top, x-left] or not tile[v-top, u-left]:
@@ -125,15 +177,24 @@ class Terrain:
 
     def paint(self, a, b, radius, allow):
         cv.line(self.ground, self.pixel(a), self.pixel(b), int(allow), 2*radius)
+        self.__dict__.pop("walkable", None)
+        self.source = "Manual"
+
+    def clear_blocks(self):
+        self.ground.fill(1)
+        self.__dict__.pop("walkable", None)
         self.source = "Manual"
 
     def save(self):
         image = cv.imencode(".png", self.ground*255)[1]
-        return dict(origin=self.origin, source=self.source, png=base64.b64encode(image).decode("ascii"))
+        data = dict(origin=self.origin, source=self.source, png=base64.b64encode(image).decode("ascii"))
+        if self.walls:
+            data["walls"] = self.walls
+        return data
 
     @classmethod
     def load(cls, data):
-        if not isinstance(data, dict) or data.get("source") not in ("Auto", "Bounds", "Manual"):
+        if not isinstance(data, dict) or data.get("source") not in ("Auto", "Bounds", "Manual", "Sketch"):
             raise ValueError("Invalid terrain settings.")
         origin = data["origin"]
         if len(origin) != 2 or any(type(i) is not int or abs(i) > 10**7 for i in origin):
@@ -145,7 +206,15 @@ class Terrain:
         image = cv.imdecode(np.frombuffer(raw, np.uint8), cv.IMREAD_GRAYSCALE)
         if image is None or image.shape != (h, w):
             raise ValueError("Damaged terrain mask.")
-        return cls(np.uint8(image > 0), tuple(origin), data["source"])
+        walls = data.get("walls", [])
+        if (not isinstance(walls, list) or any(not isinstance(line, list) or len(line) < 2 for line in walls)
+                or sum(map(len, walls)) > 100_000 or
+                any(not isinstance(p, list) or len(p) != 2 or
+                    any(type(v) is not int or abs(v) > 10**7 for v in p)
+                    for line in walls for p in line)):
+            raise ValueError("Invalid wall coordinates.")
+        return cls(np.uint8(image > 0), tuple(origin), data["source"],
+                   tuple(tuple(map(tuple, line)) for line in walls))
 
 
 class Detours:
@@ -161,7 +230,7 @@ class Detours:
         h, w = terrain.ground.shape
         ox, oy = terrain.origin
         stride = max(1, round(reach*.38), math.ceil(math.sqrt(w*h / 4500)))
-        distance = cv.distanceTransform(terrain.ground, cv.DIST_L2, 3)
+        distance = cv.distanceTransform(terrain.walkable, cv.DIST_L2, 3)
         for y in range(0, h, stride):
             for x in range(0, w, stride):
                 if math.hypot(x+ox-start[0], y+oy-start[1]) > budget*reach+2*stride:

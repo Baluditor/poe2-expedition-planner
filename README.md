@@ -25,16 +25,20 @@ Click **Try a 13-remnant route** to practice without opening the game.
 2. Capture a screenshot with **Win+Shift+S** and paste it into the planner with **Ctrl+V**. Paste overlapping views at the same map zoom before calculating. Include at least three matching icons in each pair. You can also import screenshots or a video with **Add screenshots / clip**.
 3. Check the gold **START** marker. If it's missing or misplaced, choose **Set detonator** and click the correct point on the map. Scroll to zoom or press **Esc** to cancel. Moving START clears the old placements. The planner keeps your new start when you add more views.
 4. Check your charge count. Use **Measure** to match **Reach** and **Radius** to the in-game preview. Right-click to add a missing chest. Double-click a chest to change whether it's shiny.
-5. Choose a mode. For Mid or Max, [scout the remnants](#scout-for-mid-and-max) first. Click **Calculate best route** and follow the arrows from **START**. Check the terrain and blast circles in game.
+5. Choose a mode. For Mid or Max, [scout the remnants](#scout-for-mid-and-max) first. Use **Draw walls** to trace any barriers the route must go around. Click **Calculate best route** and follow the arrows from **START**. Check the terrain and blast circles in game.
 
 Press **F11** for a larger map. Click a number to inspect a step. Drag a charge to move it. **Ctrl+Z** undoes a move. Choose **Map menu → Export placements on screenshot** for one PNG.
 
 ## Check the terrain
 
+Choose **Draw walls** beside **Set detonator**. Drag along each wall on the map. For a straight wall, hold **Shift** as you drag or check **Straight lines**. Leave gaps at doorways. Scroll to zoom and drag with the middle mouse button to pan.
+
+Each red line takes effect when you release the mouse. Right-click a line to remove it. **Ctrl+Z** undoes a wall edit, including **Clear walls**. **Done** keeps your lines. You can also press **F9** to calculate directly. Changing a wall clears the old route and its in-game overlay. Both map save options keep your walls.
+
 The planner reads the pale Tab map outline and looks for enclosed obstacles. Open **Terrain** to see blocked ground in red. If the button says **Terrain ?**, the outline was unclear. The planner only knows the screenshot bounds and gaps between images until you mark obstacles.
 
 - Drag to block an area. Right-drag to reopen it. The brush button cycles through four sizes. Scroll to zoom and drag with the middle mouse button to pan.
-- Use **Undo** to reverse a stroke, **Scan again** to read the screenshot again or **Clear blocks** to start with the whole image open. **Cancel** discards your changes.
+- Use **Undo** to reverse a brush stroke, **Scan again** to read the screenshot again or **Clear blocks** to remove the terrain mask. These controls keep your drawn walls. **Cancel** discards your changes in this window.
 - Click **Apply**, then **Calculate best route**. Both save options keep your terrain edits. Scouting leaves them in place.
 
 All three modes check charge centers and connecting lines, including steps that only connect two targets. A blast circle can overlap blocked terrain. If a saved route crosses a blocked area, the planner keeps your map and asks you to recalculate. The outline is an estimate, so check the preview in game.

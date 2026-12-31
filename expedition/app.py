@@ -14,11 +14,12 @@ from .overlay import GameOverlay
 from .planner import (CHESTS, CURRENCY, MID, KINDS, MODES, PROPAGATION_MODES, RUNE_WEIGHT,
                       Marker, Profit, Settings, evaluate_placements, pick, plan, scout_status)
 from .preferences import Preferences
-from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, View, chest_points, currency_text, description,
+from .render import (AQUA, BG, GOLD, LILAC, MUTED, PAPER, WALL_INK, View, chest_points, currency_text, description,
                      export_map, export_screenshot, fit, map_image, names, rune_note, step_text,
                      step_value, strategy_text)
 from .rewards import ROOT, market_prices, possibilities, read_reward
 from .scout import Survey, file_frames
+from .terrain import WALL_WIDTH, wall_at, wall_stroke
 from .terrain_editor import TerrainEditor
 from .vision import tesseract
 
@@ -92,6 +93,10 @@ class Planner:
         self.circles = tk.BooleanVar(value=True)
         self.labels = tk.BooleanVar(value=False)
         self.placing = self.original = self.full = False
+        self.drawing = False
+        self.wall_drag = None
+        self.wall_history = []
+        self.straight = tk.BooleanVar(value=False)
         self.start_action = None
         self.focus = self.charge_drag = None
         self.history = []
@@ -118,13 +123,15 @@ class Planner:
     def make_controls(self):
         header = tk.Frame(self.root, bg=BG)
         header.pack(fill="x", padx=19, pady=(13, 10))
-        label(header, "Expedition", size=18, bold=True).pack(side="left", padx=(0, 18))
+        label(header, "Expedition", size=18, bold=True).pack(side="left", padx=(0, 8))
         self.record = button(header, "Record new map", self.record_new, GOLD)
         self.record.pack(side="left", padx=4)
         self.add = button(header, "Add screenshots / clip", self.add_files)
         self.add.pack(side="left", padx=4)
         self.detonator = button(header, "Set detonator", self.choose_detonator)
         self.detonator.pack(side="left", padx=4)
+        self.wall_button = button(header, "Draw walls", self.toggle_walls)
+        self.wall_button.pack(side="left", padx=4)
         self.solve = button(header, "Calculate best route", self.calculate, AQUA)
         self.solve.pack(side="left", padx=4)
         self.menu = tk.Menu(self.root, tearoff=False)
@@ -144,7 +151,9 @@ class Planner:
         self.more = button(header, "Map menu  ▾", self.popup)
         self.more.pack(side="right")
         self.toggle = check(header, "Auto capture (beta)", self.auto, self.capture_notice)
-        self.toggle.pack(side="right", padx=8)
+        self.toggle.pack(side="right", padx=3)
+        for control in (self.record, self.add, self.detonator, self.wall_button, self.solve, self.more):
+            control.configure(padx=7)
         tools = tk.Frame(self.root, bg=PANEL, padx=12, pady=8)
         tools.pack(fill="x", padx=20)
         self.inputs = []
@@ -227,17 +236,27 @@ class Planner:
         self.header, self.tools, self.body, self.side, self.board = header, tools, body, side, board
         footer = tk.Frame(board, bg=PANEL)
         footer.pack(side="bottom", fill="x", padx=6, pady=6)
-        self.paste = button(footer, "Paste map", self.paste_map)
-        self.place = button(footer, "Place charges", self.toggle_place)
-        self.undo = button(footer, "Undo", self.undo_charge)
-        self.overview = button(footer, "All steps", self.all_steps)
+        self.expand = button(footer, "F11  Expand", self.toggle_full)
+        self.expand.pack(side="right", padx=3)
         self.reveal = button(footer, "Hold to peek", lambda: None)
         self.reveal.bind("<ButtonPress-1>", lambda e: self.peek(True))
         self.reveal.bind("<ButtonRelease-1>", lambda e: self.peek(False))
-        for control in (self.paste, self.place, self.undo, self.overview, self.reveal):
+        self.reveal.pack(side="right", padx=3)
+        self.map_tools = tk.Frame(footer, bg=PANEL)
+        self.map_tools.pack(side="left")
+        self.paste = button(self.map_tools, "Paste map", self.paste_map)
+        self.place = button(self.map_tools, "Place charges", self.toggle_place)
+        self.undo = button(self.map_tools, "Undo", self.undo_charge)
+        self.overview = button(self.map_tools, "All steps", self.all_steps)
+        for control in (self.paste, self.place, self.undo, self.overview):
             control.pack(side="left", padx=3)
-        self.expand = button(footer, "F11  Expand", self.toggle_full)
-        self.expand.pack(side="right", padx=3)
+        self.wall_tools = tk.Frame(footer, bg=PANEL)
+        button(self.wall_tools, "Done", self.toggle_walls, AQUA).pack(side="left", padx=3)
+        self.undo_wall = button(self.wall_tools, "Undo wall", self.undo_charge)
+        self.undo_wall.pack(side="left", padx=3)
+        self.clear_walls = button(self.wall_tools, "Clear walls", lambda: self.change_walls(()))
+        self.clear_walls.pack(side="left", padx=3)
+        check(self.wall_tools, "Straight lines", self.straight).pack(side="left", padx=3)
         self.canvas = tk.Canvas(board, bg=BG, highlightthickness=1, highlightbackground=RULE)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self.draw() if self.busy == "Scouting" else self.fit_map())
@@ -246,6 +265,9 @@ class Planner:
         self.canvas.bind("<ButtonRelease-1>", self.release)
         self.canvas.bind("<Double-1>", self.double)
         self.canvas.bind("<Button-3>", self.context)
+        self.canvas.bind("<Button-2>", self.pan_start)
+        self.canvas.bind("<B2-Motion>", self.move)
+        self.canvas.bind("<ButtonRelease-2>", self.pan_end)
         self.canvas.bind("<MouseWheel>", self.zoom)
         self.canvas.bind("<Motion>", self.preview)
         self.canvas.bind("<Leave>", lambda e: self.canvas.delete("preview"))
@@ -318,7 +340,8 @@ class Planner:
     def invalidate(self, *_):
         self.focus = self.charge_drag = None
         self.history.clear()
-        self.stop_placing()
+        if not self.drawing:
+            self.stop_placing()
         if self.route is not None:
             self.route = None
             self.highlight = None
@@ -581,6 +604,13 @@ class Planner:
         return None
 
     def stop_placing(self):
+        if self.drawing:
+            self.drawing = False
+            self.wall_drag = self.drag = None
+            self.wall_history.clear()
+            self.wall_tools.pack_forget()
+            self.map_tools.pack(side="left")
+            self.wall_button.configure(text="Draw walls", bg=BUTTON, fg=PAPER)
         self.placing = False
         self.start_action = None
         self.detonator_style()
@@ -671,6 +701,13 @@ class Planner:
     def undo_charge(self, event=None):
         if self.busy or (event and isinstance(event.widget, tk.Entry)):
             return
+        if self.drawing:
+            if self.wall_drag:
+                self.wall_drag = None
+                self.canvas.delete("preview")
+            elif self.wall_history:
+                self.change_walls(self.wall_history.pop(), remember=False)
+            return "break"
         if self.history:
             self.route = self.history.pop()
             self.all_steps()
@@ -728,6 +765,11 @@ class Planner:
         if self.busy or not self.view:
             return
         self.canvas.focus_set()
+        if self.drawing:
+            if not self.drag:
+                self.wall_drag = [self.view.world(event.x, event.y)]
+                self.wall_straight = self.straight.get() or bool(event.state & 1)
+            return
         if self.start_action is not None:
             self.set_detonator(self.view.world(event.x, event.y))
             return
@@ -757,6 +799,9 @@ class Planner:
             self.rows.see(row)
 
     def move(self, event):
+        if self.wall_drag:
+            self.trace_wall(event)
+            return
         if self.charge_drag is not None:
             self.preview(event)
             return
@@ -777,6 +822,14 @@ class Planner:
         self.draw()
 
     def release(self, event):
+        if self.wall_drag:
+            self.trace_wall(event)
+            line = wall_stroke(self.wall_drag)
+            self.wall_drag = None
+            self.canvas.delete("preview")
+            if len(line) > 1:
+                self.change_walls(self.survey.walls + (line,))
+            return
         if self.charge_drag is not None:
             index, x, y = self.charge_drag
             self.charge_drag = None
@@ -792,8 +845,16 @@ class Planner:
                 self.change_positions(updated)
         self.drag = None
 
+    def pan_start(self, event):
+        if self.drawing and not self.wall_drag:
+            self.drag = None, event.x, event.y, self.view
+
+    def pan_end(self, event):
+        if self.drawing:
+            self.drag = None
+
     def zoom(self, event):
-        if self.view and not self.busy and self.charge_drag is None:
+        if self.view and not self.busy and self.charge_drag is None and not self.wall_drag:
             x, y = self.view.world(event.x, event.y)
             scale = min(8, max(.08, self.view.scale * (1.18 if event.delta > 0 else 1/1.18)))
             self.view = View(scale, event.x-x*scale, event.y-y*scale)
@@ -804,6 +865,64 @@ class Planner:
             self.stop_placing()
             self.ruler = []
             self.tell("Click two points on the map. Press Esc to cancel.", GOLD)
+
+    def toggle_walls(self):
+        if self.busy:
+            return
+        if self.drawing:
+            self.stop_placing()
+            self.tell("Walls kept. Calculate best route to go around them.", AQUA)
+            return
+        if not (self.survey.markers or self.survey.start or self.survey.background is not None):
+            self.tell("Open a map or add a marker before drawing walls.", GOLD)
+            return
+        if self.survey.terrain is None and self.survey.background is not None:
+            self.survey.scan_terrain()
+        self.stop_placing()
+        self.ruler = self.drag = None
+        self.drawing = True
+        self.wall_button.configure(text="Done drawing", bg=GOLD, fg=BG)
+        self.map_tools.pack_forget()
+        self.wall_tools.pack(side="left")
+        self.canvas.configure(cursor="crosshair")
+        self.canvas.focus_set()
+        self.draw()
+        self.wall_hint()
+
+    def wall_hint(self):
+        count = len(self.survey.walls)
+        self.undo_wall.configure(state="normal" if self.wall_history else "disabled")
+        self.clear_walls.configure(state="normal" if count else "disabled")
+        self.tell(f"{count} wall{'s' if count != 1 else ''}   •   Drag to trace. Shift+drag for a straight line. "
+                  "Right-click a wall to remove it. Middle-drag to pan. F9 calculates.", GOLD)
+
+    def trace_wall(self, event):
+        p = self.view.world(event.x, event.y)
+        if self.wall_straight:
+            self.wall_drag[1:] = [p]
+        elif p != self.wall_drag[-1]:
+            self.wall_drag.append(p)
+        if len(self.wall_drag) < 2:
+            return
+        self.canvas.delete("preview")
+        coords = [self.view.screen(pos) for pos in self.wall_drag]
+        width = max(3, round(WALL_WIDTH*self.view.scale))
+        for color, size in ((BG, width+4), (WALL_INK, width)):
+            self.canvas.create_line(coords, width=size, fill=color, capstyle="round",
+                                    joinstyle="round", tags="preview")
+
+    def change_walls(self, walls, remember=True):
+        old = self.survey.walls
+        try:
+            self.survey.set_walls(walls)
+        except ValueError as exc:
+            self.tell(str(exc), GOLD)
+            return
+        if remember:
+            self.wall_history.append(old)
+        self.invalidate()
+        self.draw()
+        self.wall_hint()
 
     def edit_terrain(self):
         if self.busy:
@@ -823,6 +942,12 @@ class Planner:
         TerrainEditor(self.dialog("Terrain"), self.survey, self.route, self.radius.get(), apply, button, label)
 
     def cancel(self):
+        if self.drawing:
+            if self.wall_drag:
+                self.undo_charge()
+            else:
+                self.toggle_walls()
+            return
         if self.start_action is not None:
             self.stop_placing()
             self.draw()
@@ -845,6 +970,12 @@ class Planner:
         if self.busy or not self.view:
             return
         p = self.view.world(event.x, event.y)
+        if self.drawing:
+            walls = self.survey.walls
+            index = wall_at(walls, p, WALL_WIDTH/2 + 5/self.view.scale)
+            if index is not None and not self.wall_drag:
+                self.change_walls(walls[:index]+walls[index+1:])
+            return
         def place(kind):
             self.survey.markers.append(Marker(p, kind, source="Manual"))
             self.invalidate()
@@ -866,6 +997,9 @@ class Planner:
         menu.tk_popup(event.x_root, event.y_root)
 
     def double(self, event):
+        if self.drawing:
+            self.press(event)
+            return
         if self.busy or not self.view or self.placing or self.charge_at(event) is not None:
             return
         self.highlight = self.hit(event)
@@ -1064,7 +1198,7 @@ class Planner:
         state = "disabled" if task else "normal"
         if task:
             self.stop_placing()
-        for w in [self.record, self.add, self.detonator, self.more, self.toggle, self.place, self.undo,
+        for w in [self.record, self.add, self.detonator, self.wall_button, self.more, self.toggle, self.place, self.undo,
                   self.paste, self.pricing, self.ground, *self.inputs]:
             w.configure(state=state)
         self.choice.configure(state="disabled" if task else "readonly")
@@ -1272,7 +1406,7 @@ class Planner:
                 elif self.route:
                     self.tell("Matched the screenshot. Your existing placements and offers were kept.", AQUA)
                 else:
-                    self.tell("Check START, charges and Terrain. Then calculate a route or use Place charges.", AQUA)
+                    self.tell("Check START and your charge count. Use Draw walls to block shortcuts before calculating.", AQUA)
             elif kind in SCANS:
                 self.survey = data
                 if kind != "Scouting":
@@ -1315,7 +1449,7 @@ class Planner:
                         else:
                             result = "Kept your previous route." if kept else f"Best route found for {self.mode.get()}."
                     if self.survey.terrain and self.survey.terrain.source == "Bounds":
-                        self.tell(result+" No clear map outline. Mark obstacles in Terrain before placing charges.", GOLD)
+                        self.tell(result+" Map outline unclear. Use Draw walls for any missing barriers.", GOLD)
                     else:
                         self.tell(result+" Verify the start, distances and terrain in game.", AQUA)
             elif kind == "Pricing":
@@ -1341,6 +1475,9 @@ class Planner:
         self.history = [self.score_positions(p.centers) if p else None for p in self.history]
 
     def calculate(self):
+        if self.wall_drag:
+            self.tell("Finish drawing the wall before calculating.", GOLD)
+            return
         if self.busy in SCANS:
             self.solve_after = True
             self.stop.set()
@@ -1550,6 +1687,8 @@ class Planner:
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"
+            "Choose Draw walls and drag along a barrier. Shift+drag draws a straight line. "
+            "Right-click a wall to remove it. Ctrl+Z undoes a wall edit. F9 calculates.\n\n"
             "Terrain shows blocked areas in red. Drag to block ground and right-drag to reopen it. "
             "Terrain ? means the outline was unclear. Check the edges before calculating.\n\n"
             "Chest only scores regular chests and shiny chests. A shiny chest counts as 3.5 regular ones "

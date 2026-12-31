@@ -19,7 +19,7 @@ from expedition.render import (View, currency_text, export_screenshot, fit, map_
                                step_text, step_value, strategy_text)
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, analyze_frame, nearest, translation
-from expedition.terrain import Terrain
+from expedition.terrain import Terrain, wall_at, wall_stroke
 from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, rune_bars
 
 
@@ -932,6 +932,143 @@ class ScreenshotTests(unittest.TestCase):
 
 
 class TerrainTests(unittest.TestCase):
+    def test_marker_only_map_loses_the_temporary_boundary_when_last_wall_is_removed(self):
+        s = Survey([Marker((180, 95))], (100, 80))
+        wall = ((132, -20), (131, 135))
+        s.set_walls((wall,))
+        self.assertFalse(s.terrain.clear(s.start, s.markers[0].pos))
+        s.set_walls(())
+        self.assertIsNone(s.terrain)
+        s.set_walls((wall,))
+        s.background = np.full((220, 340, 3), 35, np.uint8)
+        s.scan_terrain()
+        self.assertEqual(s.terrain.source, "Bounds")
+        self.assertEqual(s.walls, (wall,))
+        self.assertFalse(s.terrain.clear(s.start, s.markers[0].pos))
+        s.set_walls(())
+        self.assertTrue(s.terrain.clear(s.start, s.markers[0].pos))
+
+    def test_drawn_diagonal_blocks_both_links_to_charge_four(self):
+        view = View(1.05, 1000, 420)
+        start, *old = [view.world(x, y) for x, y in (
+            (1254, 521), (1358, 565), (1277, 648), (1179, 586), (1082, 524), (1090, 624))]
+        wall = wall_stroke([view.world(1058, 585), view.world(1145, 530)])
+        base = Terrain(np.ones((300, 410), np.uint8), (0, 0), "Bounds")
+        layer = base.with_walls([wall])
+        self.assertFalse(layer.clear(old[2], old[3]))
+        self.assertFalse(layer.clear(old[3], old[4]))
+        self.assertTrue(all(layer.allows(p) for p in old))
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                markers = [Marker(p, "Gold" if mode == CHESTS else "Remnant", value_ex=30) for p in old]
+                settings = Settings(10, 112, 40, mode, terrain=layer)
+                evaluate_placements(start, markers, replace(settings, terrain=base), {}, old)
+                with self.assertRaisesRegex(ValueError, "link to charge 4"):
+                    evaluate_placements(start, markers, settings, {}, old)
+                route = plan(start, markers, settings, {})
+                self.assertEqual(set(route.choices), set(range(len(old))))
+                for a, b in zip([start, *route.centers], route.centers):
+                    self.assertTrue(layer.clear(a, b))
+                self.assertEqual(route, evaluate_placements(start, markers, settings, {}, route.centers))
+
+    def test_walls_survive_both_save_modes_and_realign_when_the_map_grows(self):
+        image = np.full((150, 260, 3), 38, np.uint8)
+        s = Survey([Marker((160, 35))], (10, 32), background=image, origin=(-46, -23))
+        s.scan_terrain()
+        line = wall_stroke([(70, -5), (70, 38), (70, 70), (110, 97)])
+        self.assertEqual(len(line), 3)
+        s.terrain = s.terrain.with_walls([line])
+        self.assertEqual(wall_at(s.terrain.walls, (90, 84), 3), 0)
+        self.assertIsNone(wall_at(s.terrain.walls, (135, 80), 3))
+        self.assertFalse(s.terrain.clear(s.start, (155, 32)))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "walls.json"
+            for photo in (True, False):
+                s.save(path, Settings(terrain=s.terrain), include_image=photo)
+                saved, settings = Survey.load(path)
+                self.assertEqual(saved.terrain.walls, (line,))
+                self.assertFalse(settings.terrain.clear(s.start, (155, 32)))
+            bad = json.loads(path.read_text())
+            bad["terrain"]["walls"] = [[[1, 2], [4, "bad"]]]
+            path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(ValueError, "wall"):
+                Survey.load(path)
+        s.origin = (-86, -73)
+        s.background = np.pad(image, ((50, 0), (40, 0), (0, 0)))
+        s.scan_terrain()
+        self.assertEqual(s.terrain.walls, (line,))
+        self.assertFalse(s.terrain.allows((70, 36)))
+        s.terrain.paint((70, 58), (70, 65), 4, False)
+        self.assertFalse(s.terrain.allows((70, 58)))
+        removed = s.terrain.with_walls([])
+        self.assertTrue(removed.allows((70, 36)))
+        self.assertFalse(removed.allows((70, 58)))
+        s.terrain.clear_blocks()
+        self.assertFalse(s.terrain.allows((70, 58)))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows desktop")
+    def test_draw_walls_on_main_map_undo_remove_and_calculate(self):
+        import tkinter as tk
+        from types import SimpleNamespace
+        from expedition.app import Planner
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        with patch.object(Preferences, "load", return_value=Preferences()), \
+                patch("expedition.app.market_prices", return_value=({}, ())):
+            app = Planner(root)
+        app.mode.set(CHESTS)
+        app.survey = Survey([Marker((218, 48), "Gold")], (24, 50),
+                            terrain=Terrain(np.ones((165, 250), np.uint8), (0, 0)))
+        camera = app.view = View(2, 30, -10)
+        app.change_positions([(123, 48), (218, 48)])
+        self.assertTrue(app.route)
+        app.wall_button.invoke()
+        def at(x, y, shift=False):
+            u, v = camera.screen((x, y))
+            return SimpleNamespace(x=u, y=v, state=int(shift))
+        def draw(shift):
+            app.press(at(105, 0, shift))
+            app.move(at(122, 50))
+            app.release(at(105, 108))
+
+        app.press(at(20, 42))
+        app.release(at(36, 74))
+        self.assertEqual(app.survey.terrain.walls, ())
+        self.assertTrue(app.route)
+        draw(True)
+        self.assertEqual(app.view, camera)
+        self.assertEqual(app.survey.terrain.walls, (((105, 0), (105, 108)),))
+        self.assertIsNone(app.route)
+        self.assertIsNone(app.overlay.route)
+        self.assertFalse(app.history)
+        app.context(at(106, 54))
+        self.assertFalse(app.survey.terrain.walls)
+        app.undo_wall.invoke()
+        self.assertTrue(app.survey.terrain.walls)
+        draw(False)
+        self.assertEqual(len(app.survey.terrain.walls[-1]), 3)
+        app.clear_walls.invoke()
+        self.assertFalse(app.survey.terrain.walls)
+        app.undo_charge()
+        self.assertEqual(len(app.survey.terrain.walls), 2)
+        app.undo_charge()
+        self.assertEqual(len(app.survey.terrain.walls), 1)
+
+        def calculate(task, work):
+            app.set_busy(task)
+            app.events.put((task, work()))
+
+        with patch.object(app, "worker", side_effect=calculate):
+            app.solve.invoke()
+            app.poll()
+        self.assertFalse(app.drawing)
+        self.assertEqual(set(app.route.choices), {0})
+        self.assertTrue(any(y > 108 for _, y in app.route.centers))
+        app.clear()
+        self.assertIsNone(app.survey.terrain)
+
     def test_tab_outline_and_islands_use_map_coordinates(self):
         image = np.full((460, 700, 3), (142, 49, 18), np.uint8)
         edge = (113, 109, 136)

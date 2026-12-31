@@ -2,7 +2,13 @@
 
 If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
 
-## What's fixed in 1.7.1
+## New in 1.8.0
+
+Choose **Draw walls** on the main map. Drag along a wall or hold **Shift** and drag for a straight line. Leave gaps at doorways. Right-click a line to remove it or press **Ctrl+Z** to undo an edit.
+
+Press **F9** or click **Calculate best route** to route around the red lines. Editing a wall clears the previous placements and overlay. Both map save options keep the walls, even when you leave out the screenshot.
+
+## Changes in 1.7.1
 
 All three modes now check the Tab map boundary and obstacles when placing charges. The planner looks for detours around blocked ground and checks the links between charges. A blast circle can still overlap an obstacle.
 

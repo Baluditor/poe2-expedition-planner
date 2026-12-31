@@ -55,7 +55,8 @@ class TerrainEditor:
 
     def scan(self):
         s = self.survey
-        return Terrain.scan(s.background, s.origin, s.markers, s.start)
+        layer = Terrain.scan(s.background, s.origin, s.markers, s.start)
+        return layer.with_walls(s.terrain.walls) if s.terrain else layer
 
     def commit(self):
         if self.survey.start and not self.layer.allows(self.survey.start):
@@ -81,8 +82,7 @@ class TerrainEditor:
 
     def clear(self):
         self.remember()
-        self.layer.ground.fill(1)
-        self.layer.source = "Manual"
+        self.layer.clear_blocks()
         self.render()
 
     def brush(self):
@@ -135,9 +135,11 @@ class TerrainEditor:
         self.render(rebuild=True)
 
     def render(self, rebuild=False):
-        note = {"Auto": "Detected map outline", "Manual": "Edited terrain",
+        note = {"Auto": "Detected map outline", "Manual": "Edited terrain", "Sketch": "Map without a screenshot",
                 "Bounds": "Outline unclear. Mark obstacles and the map edges by hand."}[self.layer.source]
-        self.message.config(text=note + "     •     Red blocks charge centers and connecting lines.")
+        hint = "Use Draw walls on the main map to remove wall lines." if self.layer.walls else (
+            "Red blocks charge centers and connecting lines.")
+        self.message.config(text=note + "     •     " + hint)
         size = self.canvas.winfo_width(), self.canvas.winfo_height()
         if rebuild or self.back is None:
             self.back = np.asarray(map_image(size, self.survey, self.route, self.radius, self.view,

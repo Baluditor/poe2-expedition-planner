@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from .planner import CHESTS, CURRENCY, KINDS, currency_counts
+from .terrain import WALL_WIDTH
 
 
 BG = "#10171f"
@@ -15,6 +16,7 @@ MUTED = "#a0b0c1"
 AQUA = "#63e6c1"
 GOLD = "#ffcf72"
 LILAC = "#c5afff"
+WALL_INK = "#ff735f"
 COLORS = {"Remnant": LILAC, "Gold": GOLD, "Chest": "#e9c58f",
           "X": "#b2becd", "Mystery": "#eca57a", "Flag": "#f58d8d"}
 SYMBOLS = {"Gold": "$", "Chest": "c", "Mystery": "?", "X": "x", "Flag": "F"}
@@ -208,6 +210,14 @@ def map_image(size, survey, route, radius, view, highlight=None, terrain=True, *
                 r = size if k % 2 == 0 else size*.48
                 points.append((x+r*math.sin(angle), y-r*math.cos(angle)))
             draw.polygon(points, fill=fill)
+
+    if survey.walls and not original:
+        width = max(3, round(WALL_WIDTH*view.scale))
+        for wall in survey.walls:
+            path = [view.screen(p) for p in wall]
+            stroke(path, WALL_INK, width)
+            for x, y in (path[0], path[-1]):
+                ring(x, y, width/2+1, BG, WALL_INK, 1)
 
     ids = names(survey.markers)
     projected = [view.screen(m.pos) for m in survey.markers]
