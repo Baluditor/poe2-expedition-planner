@@ -23,6 +23,8 @@ def main():
     app = Planner(root)
     if sys.argv[1:] == ["--example"]:
         root.after(100, app.example)
+    elif len(sys.argv) == 3 and sys.argv[1] == "--resume":
+        root.after(100, lambda: app.resume_map(sys.argv[2]))
     elif len(sys.argv) > 1:
         root.after(100, lambda: app.open_map(sys.argv[1]))
     root.mainloop()

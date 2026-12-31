@@ -10,7 +10,8 @@ import zipfile
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from .catalog import ACTIVE, CATALOG, DATA, MAX_BYTES, ROOT, atomic_write, encode, stage_catalog
+from .catalog import (ACTIVE, CATALOG, DATA, MAX_BYTES, ROOT, active_catalog, atomic_write,
+                      encode, stage_catalog)
 
 
 REPOSITORY = "https://github.com/Baluditor/poe2-expedition-planner"
@@ -134,17 +135,22 @@ def stage_app(info, engine, directory=DATA, packages=INSTALL / "packages"):
     atomic_write(directory / READY, encode(verified))
 
 
-def apply_on_close(directory=DATA, packages=INSTALL / "packages", get_engine=manager):
-    """Only hand a complete, verified upgrade to the installer after normal shutdown."""
+def apply_on_close(directory=DATA, packages=INSTALL / "packages", get_engine=manager, *,
+                   restart_version=None, restart_args=()):
+    """Schedule a verified update. Only an explicit restart reopens the planner."""
     info = read_record(directory / READY)
-    if not info:
+    if not info or (restart_version is not None and info.get("version") != restart_version):
         return False
     try:
         verify_download(info, packages)
         engine = get_engine()
         pending = engine.get_update_pending_restart()
         if matches(pending, info):
-            engine.wait_exit_then_apply_updates(pending, silent=True, restart=False)
+            if restart_version is None:
+                engine.wait_exit_then_apply_updates(pending, silent=True, restart=False)
+            else:
+                engine.wait_exit_then_apply_updates(pending, silent=True, restart=True,
+                                                    restart_args=list(restart_args))
             return True
     except Exception:
         # A failed check must leave the current installation usable.
@@ -189,6 +195,11 @@ def background_check():
         atomic_write(DATA / STATUS, encode(check()))
 
 
+def launch(*args):
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    return subprocess.Popen([sys.executable, *args], env=env, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 class Updates:
     def __init__(self):
         self.status = read_record(DATA / STATUS) if ENABLED else {}
@@ -206,9 +217,7 @@ class Updates:
         self.last = int(time.time())
         try:
             # The native downloader can block. Keep screen capture and Tk responsive.
-            env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
-            self.worker = subprocess.Popen([sys.executable, "--check-updates"], env=env,
-                                           creationflags=subprocess.CREATE_NO_WINDOW)
+            self.worker = launch("--check-updates")
         except OSError:
             self.status = {}
 
@@ -220,11 +229,15 @@ class Updates:
         return True
 
     def new_version(self):
+        if not ENABLED:
+            return None
         ready = read_record(DATA / READY)
         try:
             validate_package(ready)
+            if (INSTALL / "packages" / ready["file"]).stat().st_size != ready["size"]:
+                return None
             return ready["version"]
-        except (KeyError, ValueError, TypeError):
+        except (KeyError, ValueError, TypeError, OSError):
             return None
 
     def new_catalog(self):
@@ -234,6 +247,20 @@ class Updates:
     def has_update(self):
         return bool(self.new_version() or self.new_catalog())
 
+    def restart(self, release, args):
+        if not ENABLED or self.worker is not None:
+            return False
+        if release:
+            return apply_on_close(restart_version=release, restart_args=args)
+        if (self.new_catalog() and not self.new_version()
+                and active_catalog(ACTIVE, DATA)["revision"] >= self.status["catalog"]):
+            try:
+                launch(*args)
+                return True
+            except OSError:
+                pass
+        return False
+
     def message(self):
         if not ENABLED:
             return "Automatic updates are available in the installed Windows app."
@@ -242,9 +269,9 @@ class Updates:
         parts = []
         app = self.new_version()
         if app:
-            parts.append(f"Version {app} will install when you close the planner.")
+            parts.append(f"Version {app} is ready. Install now or close the planner to update later.")
         if self.new_catalog():
-            parts.append("New game data will load next time you open the planner.")
+            parts.append("Restart the planner to load new game data.")
         if not (self.status.get("data_ok") and self.status.get("app_ok")):
             parts.append("Some updates are unavailable. The planner will retry automatically.")
         return " ".join(parts) or "The planner and game data are up to date."

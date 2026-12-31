@@ -23,6 +23,9 @@ def self_test(root):
         assert Path(tesseract()).parent == ROOT / "ocr"
         assert (ROOT / "planner.ico").is_file()
     app = Planner(root)
+    assert app.update_button.cget("text") == "Check for updates"
+    app.update_button.invoke()
+    assert "installed Windows app" in app.status.cget("text")
     assert str(app.overlay_button["state"]) == "disabled"
     assert app.mode.get() == app.defaults.mode
     assert tuple(app.choice["values"]) == (CHESTS, MID, HIGH)

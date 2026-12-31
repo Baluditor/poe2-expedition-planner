@@ -1,8 +1,14 @@
 **[Download the Windows installer](https://github.com/Baluditor/poe2-expedition-planner/releases/latest/download/Expedition-Planner-Setup.exe)**
 
-If you're on 1.2 or newer, choose **Map menu → Check for updates**, then close and reopen the planner when the download finishes.
+Coming from 1.2 through 1.8? Choose **Map menu → Check for updates**. Save your map, then close and reopen the planner when the download finishes.
 
-## New in 1.8.0
+## New in 1.9.0
+
+The new **Check for updates** button sits in the lower-right corner of the main window. It checks for app and game data updates while you plan. When an update is ready, the button shows the new version and lets you install it and restart. For game data alone, choose **Restart for new game data**.
+
+When you confirm a restart, the planner makes a temporary local copy of your open map, including the screenshot, walls and placements. It reopens the map after the update and deletes the temporary copy once it loads. If you prefer to finish your expedition first, you can still install by closing the planner normally.
+
+## Draw walls in 1.8.0
 
 Choose **Draw walls** on the main map. Drag along a wall or hold **Shift** and drag for a straight line. Leave gaps at doorways. Right-click a line to remove it or press **Ctrl+Z** to undo an edit.
 

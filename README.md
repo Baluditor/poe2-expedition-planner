@@ -11,9 +11,13 @@ Use the desktop or Start menu shortcut next time. Setup includes Python, English
 
 This build is unsigned. Windows may show an unknown-publisher warning. Verify the file with the person who sent it if you are unsure where it came from.
 
-## Automatic updates
+## Update from the planner
 
-Starting with version 1.2, the installed app checks GitHub in the background when you open it and every six hours while it stays open. Use **Map menu → Check for updates** to check sooner. If an update is ready, close the planner normally. You’ll get the new version the next time you open it.
+Click **Check for updates** in the lower-right corner. The installed Windows app checks for a new version and game data in the background. When a download is ready, click **Install & restart** or **Restart for new game data**. Confirm when you're ready. You can also keep planning and close normally to install later.
+
+If a map is open when you choose to restart, the planner saves a temporary copy on your PC, including the screenshot, walls and placements. It checks the copy before closing, reopens it after the update and removes the temporary file once the map loads.
+
+On versions 1.2 through 1.8, use **Map menu → Check for updates**, save your map, then close and reopen the planner when the download finishes. The installed app also checks automatically on startup and every six hours.
 
 The planner also checks for new recipes, icon patterns, league defaults and loot estimates. These take effect on the next launch so values stay consistent during your run. Your saved settings take priority. If GitHub is unavailable, you can still plan with the last working data or the copy included with the installer.
 

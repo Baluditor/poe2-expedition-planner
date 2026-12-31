@@ -5,6 +5,7 @@ import tkinter as tk
 from copy import copy
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from uuid import UUID, uuid4
 
 import numpy as np
 from PIL import Image, ImageGrab, ImageTk
@@ -67,6 +68,7 @@ class Planner:
         root.title(f"Expedition Planner {updates.VERSION}  |  Path of Exile 2")
         self.updates = updates.Updates()
         self.manual_check = False
+        self.restarting = False
         root.configure(bg=BG)
         root.geometry(f"{min(1470, root.winfo_screenwidth()-60)}x{min(938, root.winfo_screenheight()-95)}")
         root.minsize(1100, 695)
@@ -112,6 +114,7 @@ class Planner:
         self.prices, self.missing = market_prices(self.league)
         self.tab = "Markers"
         self.make_controls()
+        self.sync_update_button()
         for value in (self.charges, self.reach, self.radius, self.mode):
             value.trace_add("write", self.invalidate)
         self.choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
@@ -173,9 +176,14 @@ class Planner:
         button(tools, "Fit map", self.fit_map).pack(side="right")
         for title, variable in [("Labels", self.labels), ("Circles", self.circles), ("Screenshot", self.terrain)]:
             check(tools, title, variable, self.draw).pack(side="right", padx=(0, 6))
-        self.status = label(self.root, "Open the example, import screenshots or start a new map.",
+        self.status_bar = tk.Frame(self.root, bg=BG)
+        self.status_bar.pack(side="bottom", fill="x", padx=20, pady=(0, 9))
+        self.update_button = button(self.status_bar, "Check for updates", self.update_action)
+        self.update_button.configure(pady=4)
+        self.update_button.pack(side="right", padx=(10, 0))
+        self.status = label(self.status_bar, "Open the example, import screenshots or start a new map.",
                             MUTED, anchor="w", justify="left")
-        self.status.pack(side="bottom", fill="x", padx=21, pady=(4, 10))
+        self.status.pack(side="left", fill="x", expand=True)
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="both", expand=True, padx=20, pady=12)
         side = tk.Frame(body, bg=PANEL, width=380, padx=15, pady=12)
@@ -286,8 +294,8 @@ class Planner:
             for widget in (self.header, self.tools, self.side):
                 widget.pack_forget()
         else:
-            self.header.pack(before=self.status, fill="x", padx=19, pady=(13, 10))
-            self.tools.pack(before=self.status, fill="x", padx=20)
+            self.header.pack(before=self.status_bar, fill="x", padx=19, pady=(13, 10))
+            self.tools.pack(before=self.status_bar, fill="x", padx=20)
             self.side.pack(before=self.board, side="right", fill="y", padx=(12, 0))
         self.expand.configure(text="F11  Restore" if self.full else "F11  Expand")
         self.canvas.focus_set()
@@ -1193,6 +1201,7 @@ class Planner:
 
     def set_busy(self, task=""):
         self.busy = task
+        self.sync_update_button()
         self.sync_overlay()
         self.sync_scout()
         state = "disabled" if task else "normal"
@@ -1331,27 +1340,105 @@ class Planner:
         self.read_count = False
 
     def check_automatically(self):
-        self.updates.start()
+        if not self.restarting:
+            self.updates.start()
+            self.sync_update_button()
         self.root.after(60000, self.check_automatically)
 
+    def sync_update_button(self):
+        checking = self.updates.worker is not None
+        version = self.updates.new_version()
+        ready = bool(version or self.updates.new_catalog())
+        if self.restarting:
+            title = "Restarting…"
+        elif checking:
+            title = "Checking for updates…"
+        elif version:
+            title = f"Install {version} & restart"
+        elif ready:
+            title = "Restart for new game data"
+        else:
+            title = "Check for updates"
+        self.update_button.configure(text=title, bg=AQUA if ready else BUTTON, fg=BG if ready else PAPER,
+                                     state="disabled" if self.busy or checking or self.restarting else "normal")
+
     def check_updates(self):
+        if self.busy or self.restarting:
+            return
         self.updates.start(manual=True)
         self.manual_check = self.updates.worker is not None
-        if self.manual_check:
-            self.tell(self.updates.message())
+        self.sync_update_button()
+        self.tell(self.updates.message())
+
+    def update_action(self):
+        if self.busy or self.restarting or self.updates.worker is not None:
+            return
+        version = self.updates.new_version()
+        if not version and not self.updates.new_catalog():
+            self.check_updates()
+            return
+        survey = self.survey
+        keep = bool(survey.start or survey.markers or survey.unmatched or survey.background is not None)
+        prompt = (f"Install Expedition Planner {version} and restart now?" if version else
+                  "Restart Expedition Planner now to load the new game data?")
+        if keep:
+            prompt += ("\n\nThe planner will temporarily save this map, including its screenshot, "
+                       "on this computer and reopen it after the restart.")
+        self.restarting = True
+        self.sync_update_button()
+        if not messagebox.askokcancel("Restart Expedition Planner", prompt, parent=self.root):
+            self.restarting = False
+            self.sync_update_button()
+            return
+        path = None
+        try:
+            args = []
+            if keep:
+                token = uuid4().hex
+                path = updates.DATA / f"restart-{token}.json"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                survey.save(path, self.settings(), self.route, include_image=True)
+                # Check that the recovery file can be read before closing this window.
+                Survey.load(path, self.defaults.profit)
+                args = ["--resume", token]
+            if not self.updates.restart(version, args):
+                raise ValueError("Check for updates again from the Map menu.")
+        except Exception as exc:
+            self.restarting = False
+            self.sync_update_button()
+            if path:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            messagebox.showerror("Could not restart", f"The planner is still open. {exc}", parent=self.root)
+            return
+        self.close()
+
+    def resume_map(self, token):
+        try:
+            if UUID(token).hex != token:
+                return
+        except ValueError:
+            return
+        path = updates.DATA / f"restart-{token}.json"
+        if self.open_map(path):
+            if not self.survey.saved_centers or self.route:
+                self.tell(f"Expedition Planner {updates.VERSION} is ready. Restored your map.", AQUA)
+            try:
+                path.unlink()
+            except OSError:
+                self.tell(f"Map restored. The local backup remains at {path}.", GOLD)
         else:
-            messagebox.showinfo("Expedition Planner", self.updates.message(), parent=self.root)
+            self.tell(f"Could not restore the map. The local backup is at {path}.", GOLD)
 
     def poll(self):
         if self.updates.poll():
-            if self.manual_check:
-                self.manual_check = False
-                messagebox.showinfo(f"Expedition Planner {updates.VERSION}", self.updates.message(),
-                                    parent=self.root)
-                if not self.busy:
-                    self.tell(self.updates.message())
-            elif not self.busy and self.updates.has_update():
-                self.tell(self.updates.message(), AQUA)
+            self.sync_update_button()
+            ready = self.updates.has_update()
+            if not self.busy and (self.manual_check or ready):
+                self.tell(self.updates.message(), AQUA if ready else MUTED)
+            self.manual_check = False
         if self.busy in ("Recording", "Scouting") and not self.stop.is_set():
             from .capture import foreground, held
             if held(0x78) and foreground():
@@ -1641,9 +1728,10 @@ class Planner:
                 self.tell(f"Saved placements shown in {settings.mode}. Choose a strategy and calculate to compare routes.")
             else:
                 self.tell(self.status.cget("text") + " Calculate a new route.", GOLD)
-            return
+            return True
         self.refresh()
         self.tell(f"Opened {Path(path).name}. Calculate to compare routes.")
+        return True
 
     def save(self, include_image=False):
         path = filedialog.asksaveasfilename(filetypes=[("Expedition map", "*.json")], defaultextension=".json")
@@ -1710,5 +1798,5 @@ class Planner:
         self.stop.set()
         self.overlay.close()
         self.root.destroy()
-        if updates.ENABLED:
+        if updates.ENABLED and not self.restarting:
             updates.apply_on_close()

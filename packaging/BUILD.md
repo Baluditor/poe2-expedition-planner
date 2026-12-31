@@ -14,7 +14,7 @@ The `planner-updates` branch contains only `index.json` and `catalog-v1.json`. B
 
 ## How updates work
 
-The installed planner checks the public GitHub feed in a separate process. It validates the data format and hashes, then replaces the cached copy atomically. It checks the release ID, version, file name, size and SHA-256 against the index. Reconstructed delta packages may have different ZIP compression, so it checks their file names, sizes and uncompressed SHA-256 hashes against the full release. It verifies the local package again on close. A download still in progress at shutdown can install on a later close.
+The installed planner checks the public GitHub feed in a separate process. It validates the data format and hashes, then replaces the cached copy atomically. It checks the release ID, version, file name, size and SHA-256 against the index. Reconstructed delta packages may have different ZIP compression, so it checks their file names, sizes and uncompressed SHA-256 hashes against the full release. It verifies the local package again on close or just before scheduling a requested restart. A download still in progress at shutdown can install on a later close.
 
 These checks rely on HTTPS and control of the GitHub repository. The files are unsigned. Anyone who can publish code on main can distribute software to users. Restrict write access and review changes to the workflow and build scripts.
 
