@@ -2,6 +2,7 @@ import json
 import math
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from dataclasses import replace
@@ -20,7 +21,7 @@ from expedition.render import (View, currency_text, export_screenshot, fit, map_
 from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, analyze_frame, nearest, translation
 from expedition.terrain import Terrain, wall_at, wall_stroke
-from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, rune_bars
+from expedition.vision import FEATURES, Bar, Icon, charge_count, minimap_icons, player_crosses, rune_bars
 
 
 def example_frame(survey):
@@ -700,6 +701,10 @@ class RewardTests(unittest.TestCase):
         self.assertEqual(read_reward("Ix Chilling Flux").count, 1)
         self.assertIsNone(read_reward("12x Unknown reward"))
         self.assertIsNone(read_reward("Chilling Flux"))
+        self.assertEqual(read_reward("Uncut Spirit Gem"),
+                         Reward("Uncut Spirit Gem", 1, ("Prismatic", "Celestial")))
+        self.assertIsNone(read_reward("Uncut Spirit Gem (Level 20)"))
+        self.assertIsNone(read_reward("Uncut Spirit Gem fragment"))
 
     def test_stack_or_carry_but_only_one_offer(self):
         offers = (Reward("A", 3, ("Moon", "Sky")), Reward("B", 1, ("Power", "Fire")))
@@ -1146,7 +1151,76 @@ class TerrainTests(unittest.TestCase):
         self.assertFalse(s.terrain.allows((90, 40)))
 
 
+def draw_player(frame, x, y, center=(25, 82, 205)):
+    # Orange core and four bright tips on a dark background.
+    for dx in (-1, 1):
+        cv.line(frame, (x-3, y-2*dx), (x+3, y+2*dx), center, 2)
+        for dy in (-1, 1):
+            cv.circle(frame, (x+dx*3, y+dy*2), 1, (30, 180, 246), -1)
+
+
 class ScoutingTests(unittest.TestCase):
+    def test_panned_map_uses_player_for_rune_bar_and_rewards(self):
+        frame = np.zeros((1437, 2528, 3), np.uint8)
+        draw_player(frame, 1066, 866)
+        draw_player(frame, 1318, 1150, (70, 177, 200))  # Yellow checkpoint
+        self.assertEqual(player_crosses(frame), [(1066, 866)])
+        bar = Bar(1500, 380, ("Prismatic", "", "", ""), 1, 2)
+        panel = [frame[:44, :350, 0]]
+        rewards = (read_reward("1x Greater Jeweller's Orb"),)
+        # A second stone sits at the position a centered map would predict.
+        icons = [Icon("Remnant", 1285, 691, .91), Icon("Remnant", 1086, 860, .88),
+                 Icon("Chest", 988, 825, .93), Icon("Remnant", 1254, 765, .91)]
+        for split in (False, True):
+            with self.subTest(split=split):
+                survey = Survey()
+                survey.merge(icons, (-380, -469))
+                pinned = survey.landmarks()
+                captures = [(frame, icons, panel, False)]
+                if split:
+                    captures.insert(0, (frame, icons, [], False))
+                with patch("expedition.scout.analyze_frame", side_effect=captures), \
+                        patch("expedition.scout.rune_bars", side_effect=[[bar], []]), \
+                        patch("expedition.scout.ocr_rows", return_value=rewards):
+                    if split:
+                        survey.process(frame, scout_only=True)
+                        self.assertEqual(survey.last_bar, 1)
+                        self.assertIn("Open the reward list", survey.scout_note)
+                        self.assertTrue(survey.markers[1].needs_scout)
+                    survey.process(frame, scout_only=True)
+                self.assertEqual(survey.landmarks(), pinned)
+                self.assertEqual(scout_status(survey.markers), (3, [0, 3]))
+                self.assertEqual(survey.markers[0].slots, ())
+                self.assertEqual(survey.markers[1].offers, rewards)
+                self.assertEqual(survey.markers[1].marked, ("2", "3"))
+                self.assertIn("R3 · 1/1", survey.scout_note)
+                self.assertEqual(survey.unmatched, [])
+
+    def test_conflicting_player_crosses_leave_the_panel_unassigned(self):
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        draw_player(frame, 1280, 700)
+        draw_player(frame, 920, 820)
+        s = Survey([Marker((1280, 700)), Marker((920, 820))], (1120, 630), last_bar=0)
+        panel = [frame[:44, :350, 0]]
+        rewards = (Reward("Chaos Orb"),)
+        with patch("expedition.scout.analyze_frame", return_value=(frame, s.landmarks(), panel, False)), \
+                patch("expedition.scout.rune_bars", return_value=[Bar(1280, 460, ("Power", "Death"), 1)]), \
+                patch("expedition.scout.ocr_rows", return_value=rewards):
+            s.process(frame, scout_only=True)
+        self.assertIn("Multiple player markers", s.scout_note)
+        self.assertEqual(s.unmatched, [rewards])
+        self.assertEqual(scout_status(s.markers), (2, [0, 1]))
+        self.assertIsNone(s.last_bar)
+
+    def test_missing_rune_bar_gives_feedback(self):
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        s = Survey([Marker((1280, 700)), Marker((1350, 800))], (1130, 630), last_bar=0)
+        with patch("expedition.scout.analyze_frame", return_value=(frame, s.landmarks(), [], False)), \
+                patch("expedition.scout.rune_bars", return_value=[]):
+            s.process(frame, scout_only=True)
+        self.assertIn("No clear rune bar", s.scout_note)
+        self.assertIsNone(s.last_bar)
+
     @unittest.skipUnless(sys.platform == "win32", "Windows desktop")
     def test_scout_button_preserves_pan_and_zoom_through_each_preview_and_finish(self):
         import tkinter as tk
@@ -1172,6 +1246,7 @@ class ScoutingTests(unittest.TestCase):
                 yield frame
                 app.poll()
                 readings.append((app.view, app.survey.frames))
+                self.assertIn(f"Scan {len(readings)} · 1/2 checked", app.status.cget("text"))
 
         def run(task, work):
             app.set_busy(task)
@@ -1362,6 +1437,31 @@ class ScoutingTests(unittest.TestCase):
             self.assertEqual(reader.grab.call_count, 2)
             self.assertEqual(len(frames), 1)
             self.assertTrue(frames[0].all())
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows capture")
+    def test_second_manual_capture_can_arrive_during_processing(self):
+        from expedition.capture import live_frames
+        stop, second, closed = threading.Event(), threading.Event(), threading.Event()
+
+        def capture(stop, automatic):
+            try:
+                yield 1
+                second.set()
+                yield 2
+                stop.wait(3)
+            finally:
+                closed.set()
+
+        with patch("expedition.capture._capture_frames", side_effect=capture):
+            stream = live_frames(stop, automatic=False)
+            try:
+                self.assertEqual(next(stream), 1)
+                self.assertTrue(second.wait(2))
+                self.assertEqual(next(stream), 2)
+            finally:
+                stream.close()
+        self.assertTrue(stop.is_set())
+        self.assertTrue(closed.is_set())
 
     @unittest.skipUnless(sys.platform == "win32", "Windows capture")
     def test_one_capture_when_f7_held_and_no_capture_outside_game(self):

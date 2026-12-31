@@ -1,5 +1,6 @@
 import ctypes
 import time
+from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 
 import mss
@@ -45,11 +46,28 @@ def snapshot(client):
 
 
 def live_frames(stop, automatic):
-    """Collect scouting frames until the planner stops recording."""
+    """Keep listening for the second F7 while the first view is being read."""
+    frames = _capture_frames(stop, automatic)
+    if automatic:
+        yield from frames
+        return
+    # Keep MSS on one thread and buffer at most one more manual capture.
+    with ThreadPoolExecutor(max_workers=1) as reader:
+        pending = reader.submit(next, frames, None)
+        try:
+            while (frame := pending.result()) is not None:
+                pending = reader.submit(next, frames, None)
+                yield frame
+        finally:
+            stop.set()
+            reader.submit(frames.close).result()
+
+
+def _capture_frames(stop, automatic):
     previous = held(0x76)
     next_frame = 0.0
     with mss.mss() as capture:
-        while not stop.wait(.025):
+        while not stop.wait(.025 if automatic else .012):
             down = held(0x76)
             tapped, previous = down and not previous, down
             client = foreground()

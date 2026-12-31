@@ -433,7 +433,7 @@ class Planner:
             return
         from .capture import live_frames
         self.scan("Scouting", lambda: live_frames(self.stop, False))
-        self.tell("Map locked. With Tab open, tap F7 on the rune bar and again on the rewards. F9 calculates.", GOLD)
+        self.tell("Map locked. Keep the orange X visible on Tab. Press F7 on the rune bar and rewards. F9 calculates.", GOLD)
 
     def refresh(self):
         survey, route = self.survey, self.route
@@ -1314,6 +1314,7 @@ class Planner:
         if not scout_only:
             self.view = self.highlight = None
         else:
+            self.scout_start_frame = self.survey.frames
             self.show_tab("Markers")
         def work():
             survey = copy(self.survey)
@@ -1454,7 +1455,8 @@ class Planner:
                     self.refresh()
                     total, missing = scout_status(data.markers)
                     tip = data.scout_note or "F9 calculates. Esc in the planner finishes scouting."
-                    self.tell(f"Map locked. {total-len(missing)}/{total} checked. {tip}", GOLD)
+                    number = data.frames - self.scout_start_frame
+                    self.tell(f"Scan {number} · {total-len(missing)}/{total} checked. {tip}", GOLD)
                     continue
                 self.view = None
                 self.refresh()

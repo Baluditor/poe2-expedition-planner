@@ -26,6 +26,23 @@ ANCHORS = {
     "X": (0, .84), "Mystery": (1, .80),
 }
 
+# The orange player X has a solid middle and four flared tips.
+PLAYER_X = _decode(
+    "0000000000000"
+    "0000000000000"
+    "0000000000000"
+    "0005200025000"
+    "0029955599200"
+    "0003899983000"
+    "0003889883000"
+    "0029998999200"
+    "0299500059920"
+    "0022000002200"
+    "0000000000000"
+    "0000000000000"
+    "0000000000000"
+)
+
 
 @dataclass(frozen=True)
 class Icon:
@@ -62,6 +79,26 @@ def peaks(gray, template, threshold, limit=70):
     for i in np.argsort(-scores[ys, xs])[:limit]:
         yield (int(xs[i]) + template.shape[1] // 2, int(ys[i]) + template.shape[0] // 2,
                float(scores[ys[i], xs[i]]))
+
+
+def player_crosses(frame):
+    """Find the player's orange X on a normalized Tab map."""
+    h, w = frame.shape[:2]
+    x0, y0 = int(.06*w), int(.086*h)
+    region = frame[y0:int(.85*h), x0:int(.89*w)]
+    if min(region.shape[:2]) < len(PLAYER_X):
+        return []
+    blue, green, red = cv.split(region)
+    found = []
+    for x, y, _ in peaks(cv.subtract(red, blue), PLAYER_X, .74):
+        # A checkpoint can have the same silhouette, but its center is yellow.
+        b, g, r, _ = cv.mean(region[y-1:y+2, x-1:x+2])
+        if r < 140 or r-g < 60 or g-b < 20:
+            continue
+        tips = [green[y+dy:y+dy+3, x+dx:x+dx+4].max() for dy in (-3, 1) for dx in (-5, 2)]
+        if sum(int(t) > g+15 for t in tips) >= 3:
+            found.append((x+x0, y+y0))
+    return found
 
 
 @lru_cache(maxsize=6)

@@ -57,6 +57,10 @@ def possibilities(slots):
 def read_reward(text):
     match = re.search(r"(?<!\d)([1-9]\d?|[Il|])\s*[xX×]\s*(.+)", text)
     if not match:
+        # A gem with no level can appear on the panel without a quantity.
+        name = text.strip()
+        if name in ("Uncut Spirit Gem", "Uncut Support Gem", "Uncut Skill Gem"):
+            return next((r for r in RECIPES if r.name == name and r.count == 1), None)
         return None
     amount, raw = match.groups()
     count = int(amount) if amount.isdecimal() else 1

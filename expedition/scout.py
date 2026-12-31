@@ -12,10 +12,10 @@ import numpy as np
 
 from .mosaic import map_bounds, map_piece, stitch
 from .planner import CURRENCY, KINDS, RUNE_WEIGHT, Marker, Profit, Settings
-from .render import View
+from .render import View, names
 from .rewards import Reward
 from .terrain import Terrain
-from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, rune_bars
+from .vision import Icon, charge_count, minimap_icons, ocr_rows, parchment, player_crosses, rune_bars
 
 
 def shift_votes(known, visible, scale=1):
@@ -74,10 +74,11 @@ def match_landmarks(known, visible, pixel_scale, minimum=3):
     return first
 
 
-def estimate_bar_position(bar, width, zoom=1.0):
-    # The world-space socket strip sits above the stone. The Tab map has a much
-    # smaller scale than the world view, with different vertical foreshortening.
-    return (width/2 + (bar.x-width/2)*.087*zoom, 700 + (bar.y+240-700)*.107*zoom)
+def estimate_bar_position(bar, width, zoom=1.0, *, player=None):
+    # Panning moves the orange X on the Tab map. The character and rune bar
+    # in the world view stay put, so only the map origin changes.
+    px, py = player or (width/2, 700)
+    return (px + (bar.x-width/2)*.087*zoom, py + (bar.y+240-700)*.107*zoom)
 
 
 def nearest(markers, point, limit=32):
@@ -304,6 +305,15 @@ class Survey:
                 self.last_bar = None
                 return
 
+        crosses = player_crosses(frame) if view and not native_crop and (bars or offers) else []
+        if len(crosses) > 1:
+            self.last_bar = None
+            self.scout_note = "Multiple player markers. Recenter the Tab map and try again."
+            if offers and offers not in self.unmatched:
+                self.unmatched.append(offers)
+            return
+        player = crosses[0] if crosses else (w/2, 700)
+
         def locate(x, y, limit):
             index = nearest(self.markers, view.world(x, y), limit / view.scale)
             if scout_only and index is not None:
@@ -317,13 +327,14 @@ class Survey:
         missing_bar = False
         if view is not None:
             for bar in bars:
-                x, y = estimate_bar_position(bar, w, self.map_zoom)
-                distance = math.hypot(x-w/2, y-700)
+                x, y = estimate_bar_position(bar, w, self.map_zoom, player=player)
+                distance = math.dist((x, y), player)
                 index = locate(x, y, 32)
                 if index is None:
                     if scout_only and distance < 52:
                         missing_bar = True
-                        self.scout_note = "No matching remnant. Check the marker or add it manually."
+                        self.scout_note = ("No matching remnant. Check the marker or add it manually." if crosses
+                                           else "No matching remnant. Recenter Tab or show the orange player X.")
                     continue
                 m = self.markers[index]
                 if len(bar.slots) >= len(m.slots):
@@ -340,7 +351,7 @@ class Survey:
             elif view is None:
                 target = self.last_bar
             else:
-                target = locate(w/2, 700, 55)
+                target = locate(*player, 55)
                 matching = {i for _, i, selected in candidates if any(o in offers for o in selected)}
                 if len(matching) == 1:
                     target = matching.pop()
@@ -364,10 +375,40 @@ class Survey:
                     marker.offers, marker.source = offers, "OCR"
                 if offers in self.unmatched:
                     self.unmatched.remove(offers)
-        if not rows:
+        else:
+            target = None
+        if not rows or bars:
             nearby = sorted((d, i) for d, i, _ in candidates if d < 52)
             self.last_bar = nearby[0][1] if not missing_bar and nearby and (
                 len(nearby) == 1 or nearby[1][0] > nearby[0][0]+8) else None
+        if scout_only and not self.scout_note:
+            self.scout_note = self._scout_feedback(target, rows, offers)
+
+    def _scout_feedback(self, target, rows, offers):
+        if rows and not offers:
+            return "Could not read the rewards. Show the full English list and try again."
+        if offers and target is None:
+            return "Reward list unassigned. Show the rune bar and your orange X, then try again."
+        index = target if offers else self.last_bar
+        if index is None:
+            return "No clear rune bar nearby. Move closer and keep the cursor off the sockets."
+        marker = self.markers[index]
+        parts = [names(self.markers)[index]]
+        if offers:
+            parts.append(f"{len(offers)}/{len(rows)} rewards read")
+        if marker.crown >= 0:
+            slots = [str(n+1) for n in (marker.crown, marker.second_crown) if n >= 0]
+            parts.append("Gold " + ("slots " if len(slots) > 1 else "slot ") + ", ".join(slots))
+        if marker.needs_scout:
+            if not marker.marked:
+                parts.append("Check the gold borders with the list closed")
+            elif not rows:
+                parts.append("Open the reward list and press F7")
+            else:
+                parts.append("Check the gold slots in Edit")
+        elif not offers:
+            parts.append("Rune bar read")
+        return " · ".join(parts) + "."
 
     def save(self, path, settings, route=None, include_image=False):
         options = asdict(replace(settings, terrain=None))

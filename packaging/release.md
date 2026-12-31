@@ -2,6 +2,12 @@
 
 Coming from 1.2 through 1.8? Choose **Map menu → Check for updates**. Save your map, then close and reopen the planner when the download finishes.
 
+## Scouting fix in 1.9.1
+
+**Scout remnants** follows the orange player X on a panned Tab map. Keep the X visible and use the same map zoom you recorded with. If the X is hidden, recenter the map first.
+
+Stand by the remnant and press **F7** with the rune bar and English rewards visible. You can also capture the bar first, then press **F7** again on the rewards. The planner listens for the second press while it reads the first view. The status line shows which remnant matched, the gold slots and how many rewards it read. It also recognizes single uncut gems listed without a quantity.
+
 ## New in 1.9.0
 
 The new **Check for updates** button sits in the lower-right corner of the main window. It checks for app and game data updates while you plan. When an update is ready, the button shows the new version and lets you install it and restart. For game data alone, choose **Restart for new game data**.

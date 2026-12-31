@@ -80,9 +80,11 @@ When you open an older map or saved preference, chest and Low strategies open as
 ## Scout for Mid and Max
 
 1. Finish recording your map. To stop without calculating, press **Esc** in the planner. Choose Mid or Max, pan and zoom to the view you want, then click **Scout remnants**. Your screenshot, zoom, marker positions and remnant numbers stay fixed as you move in game.
-2. With the centered Tab map open, stand by each remnant. Move the cursor off the rune bar and press **F7**. Open the English reward list and press **F7** again. The first shot shows which slots have a gold border. The second lets the planner compare recipes and prices.
+2. Stand by a remnant with the Tab map open. Keep the orange player X visible, especially if you pan the map. Move the cursor off the rune bar and press **F7**. Open the English reward list and press **F7** again. If the bar and list are both visible, one press can read both.
 3. Check the **Markers** tab. A gold question mark means the border still needs checking. A green check means the marker is accounted for. The symbols work with **Labels** off. Press **F9** to calculate or **Esc** in the planner to finish scouting. **Find next** highlights an unchecked remnant without moving the map. Use **Fit map** to see a marker outside your current view.
 4. Double-click a remnant to correct up to two gold slots, counting from the left. You can also enter a priority rune by name, set **Rune count** or select **Confirmed no gold borders**. **Use scan** restores the detected slots. Right-click and choose **Add runic monster** for a separate flag. Count each pack once.
+
+The status line shows the scan number, the matched remnant and the slots or rewards read. Empty gold slots may need the reward list before the checked count changes. If the player X is hidden, the planner assumes the map is centered. Recenter the Tab map and try again if a scan misses.
 
 To scout from saved captures, choose **Map menu → Scout from screenshots / clip**. Keep the same in-game map zoom and include at least three shared icons. The planner leaves uncertain readings unassigned. If a remnant is missing, finish scouting, right-click to add it and scout again. Use **Add screenshots / clip** to extend the map or **Record new map** to start over.
 
