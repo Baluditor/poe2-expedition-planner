@@ -91,6 +91,8 @@ class Planner:
         self.events = queue.Queue()
         self.busy = ""
         self.stop = threading.Event()
+        self.after_scan = None
+        self.f9_down = False
         self.auto = tk.BooleanVar(value=False)
         self.terrain = tk.BooleanVar(value=True)
         self.circles = tk.BooleanVar(value=True)
@@ -118,7 +120,7 @@ class Planner:
         self.sync_update_button()
         for value in (self.charges, self.reach, self.radius, self.mode):
             value.trace_add("write", self.invalidate)
-        self.choice.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        self.choice.bind("<<ComboboxSelected>>", self.mode_changed)
         self.refresh()
         self.root.after(70, self.poll)
         if updates.ENABLED:
@@ -136,7 +138,7 @@ class Planner:
         self.detonator.pack(side="left", padx=4)
         self.wall_button = button(header, "Draw walls", self.toggle_walls)
         self.wall_button.pack(side="left", padx=4)
-        self.solve = button(header, "Calculate best route", self.calculate, AQUA)
+        self.solve = button(header, "Calculate best route", self.next_step, AQUA)
         self.solve.pack(side="left", padx=4)
         self.menu = tk.Menu(self.root, tearoff=False)
         for title, action in [("New blank map", self.clear), ("Open saved map…", self.open_map),
@@ -282,7 +284,7 @@ class Planner:
         self.canvas.bind("<Motion>", self.preview)
         self.canvas.bind("<Leave>", lambda e: self.canvas.delete("preview"))
         self.root.bind("<Escape>", lambda e: self.cancel())
-        self.root.bind("<F9>", lambda e: self.calculate())
+        self.root.bind("<F9>", self.on_f9)
         self.root.bind("<F11>", lambda e: self.toggle_full())
         self.root.bind("<Control-v>", self.paste_map)
         self.root.bind("<Control-z>", self.undo_charge)
@@ -402,19 +404,44 @@ class Planner:
         self.focus = None
         self.refresh()
 
+    def recording_hint(self):
+        if self.mode.get() in PROPAGATION_MODES:
+            return "F9 starts scouting. Stop recording keeps the map for editing."
+        return "F9 calculates the chest route."
+
+    def mode_changed(self, event):
+        self.refresh()
+        if self.busy == "Recording":
+            self.tell(self.recording_hint(), GOLD)
+
     def sync_scout(self):
-        if self.mode.get() == CHESTS:
+        total, missing = scout_status(self.survey.markers)
+        propagation = self.mode.get() in PROPAGATION_MODES
+        stopping = self.busy in SCANS and self.stop.is_set()
+        if self.busy == "Recording" and propagation:
+            action = "Start scouting   F9"
+        elif propagation and total and len(missing) == total:
+            action = "Estimate route"
+        elif self.busy in SCANS:
+            action = "Stop and calculate"
+        else:
+            action = "Calculate best route"
+        available = not self.busy or (self.busy in SCANS and not stopping)
+        self.solve.configure(text=action, state="normal" if available else "disabled")
+        if not propagation:
             self.scout_tools.pack_forget()
             return
-        total, missing = scout_status(self.survey.markers)
         self.scout_tools.pack(fill="x", before=self.overlay_button.master, pady=(0, 7))
-        self.scout_button.configure(state="disabled" if self.busy or not total else "normal")
+        can_scout = total and self.busy in ("", "Recording") and not stopping
+        can_find = missing and self.busy in ("", "Scouting") and not stopping
+        self.scout_button.configure(text="Scouting…" if self.busy == "Scouting" else "Scout remnants",
+                                    state="normal" if can_scout else "disabled")
         self.find_button.configure(text=f"Find next  ({len(missing)})" if missing or not total else "All checked",
-                                   state="normal" if missing and not self.busy else "disabled")
+                                   state="normal" if can_find else "disabled")
 
     def find_unread(self):
         _, missing = scout_status(self.survey.markers)
-        if self.busy or not missing:
+        if self.busy not in ("", "Scouting") or not missing:
             return
         ids = names(self.survey.markers)
         order = [i for i in ids if i in missing]
@@ -425,13 +452,20 @@ class Planner:
         self.rows.selection_set(row)
         self.rows.see(row)
         x, y = self.view.screen(self.survey.markers[self.highlight].pos) if self.view else (-1, -1)
-        hint = "Use Scout remnants or double-click to edit."
+        hint = ("Stand near it and press F7." if self.busy == "Scouting"
+                else "Use Scout remnants or double-click to edit.")
         if not (0 <= x < self.canvas.winfo_width() and 0 <= y < self.canvas.winfo_height()):
-            hint = "Choose Fit map to see it, or use Edit."
+            hint = "Choose Fit map to see it."
         self.tell(f"{ids[self.highlight]} needs a gold border check. {hint}", GOLD)
 
     def scout_current(self):
+        if self.busy == "Recording":
+            self.finish_scan(self.scout_current)
+            return
         if self.busy:
+            return
+        if not scout_status(self.survey.markers)[0]:
+            self.tell("No remnants found. Add another view or right-click the map to add a remnant.", GOLD)
             return
         from .capture import live_frames
         self.scan("Scouting", lambda: live_frames(self.stop, False))
@@ -524,7 +558,10 @@ class Planner:
                 self.targets[row] = i
         if scroll is not None:
             self.rows.yview_moveto(scroll)
-        if survey.start is None and (survey.markers or survey.background is not None):
+        if self.busy == "Scouting":
+            note = ("Stand near a remnant. Press F7 with the rune bar and English rewards visible. "
+                    "Find next highlights an unchecked remnant. F9 calculates the route.")
+        elif survey.start is None and (survey.markers or survey.background is not None):
             note = "No detonator found. Choose Set detonator and click its position on the screenshot."
         elif chests and route and route.incidental_remnants:
             n = route.incidental_remnants
@@ -544,7 +581,8 @@ class Planner:
             if not count:
                 note += "Record the map first or right-click to add a missing remnant."
             elif missing:
-                note += "Use Scout remnants. Press F7 on the rune bar before opening the reward list, then F7 on the list."
+                note += ("Press F9 to lock the map and start scouting." if self.busy == "Recording" else
+                         "Use Scout remnants to check gold slots. Unchecked slots earn no transfer bonus.")
             else:
                 note += "Count reward rows from the top. " + (
                     "Select a remnant to see its rune bonus." if route else
@@ -993,8 +1031,9 @@ class Planner:
             self.all_steps()
         self.ruler = None
         if self.busy in SCANS:
-            self.stop.set()
-            self.solve_after = False
+            self.after_scan = None
+            self.finish_scan()
+            return
         self.tell("Ready.")
         self.draw()
 
@@ -1308,16 +1347,41 @@ class Planner:
         state = "disabled" if task else "normal"
         if task:
             self.stop_placing()
-        for w in [self.record, self.add, self.detonator, self.wall_button, self.more, self.toggle, self.place, self.undo,
+        for w in [self.add, self.detonator, self.wall_button, self.more, self.toggle, self.place, self.undo,
                   self.paste, self.pricing, self.ground, *self.inputs]:
             w.configure(state=state)
-        self.choice.configure(state="disabled" if task else "readonly")
-        self.solve.configure(state="disabled" if task in ("Calculating", "Pricing", "Screenshot", "Currency") else "normal")
-        self.solve.configure(text="Stop and calculate" if task in SCANS else "Calculate best route")
+        self.choice.configure(state="readonly" if task in ("", "Recording") else "disabled")
+        stop_labels = {"Recording": "Stop recording", "Importing": "Stop import", "Scouting": "Stop scouting"}
+        self.record.configure(text=stop_labels.get(task, "Record new map"),
+                              state="normal" if task in SCANS else state)
+
+    def finish_scan(self, then=None):
+        if self.busy not in SCANS or self.stop.is_set():
+            return
+        # The worker may still be reading a captured frame or building the terrain.
+        self.after_scan = then
+        self.stop.set()
+        self.record.configure(text="Finishing…", state="disabled")
+        self.choice.configure(state="disabled")
+        self.sync_scout()
+        self.tell("Finishing the current view…", GOLD)
+
+    def next_step(self):
+        if self.busy == "Recording" and self.mode.get() in PROPAGATION_MODES:
+            self.scout_current()
+        else:
+            self.calculate()
+
+    def on_f9(self, event=None):
+        # One press must not both start scouting and end it.
+        if not self.f9_down:
+            self.f9_down = True
+            self.next_step()
+        return "break"
 
     def worker(self, task, function):
-        self.set_busy(task)
         self.stop = threading.Event()
+        self.set_busy(task)
         def work():
             try:
                 self.events.put((task, function()))
@@ -1326,16 +1390,20 @@ class Planner:
         threading.Thread(target=work, daemon=True).start()
 
     def record_new(self):
+        if self.busy in SCANS:
+            self.finish_scan()
+            return
+        if self.busy:
+            return
         from .capture import live_frames
         mode = self.mode.get()
         self.clear(keep_count=not (self.survey.frames or self.survey.markers or self.survey.start))
         self.mode.set(mode)
         self.refresh()
         automatic = self.auto.get()
-        self.tell("Return to PoE 2 and open the centered map. " +
-                  ("Automatic capture is on." if automatic else "Tap F7 for each view.") +
-                  " F9 stops and calculates.", GOLD)
         self.scan("Recording", lambda: live_frames(self.stop, automatic))
+        capture = "Automatic capture is on." if automatic else "Tap F7 for each view."
+        self.tell(f"Open the centered Tab map. {capture} {self.recording_hint()}", GOLD)
 
     def add_files(self, *, scout_only=False):
         if scout_only and (self.mode.get() not in PROPAGATION_MODES or not scout_status(self.survey.markers)[0]):
@@ -1408,7 +1476,7 @@ class Planner:
         self.worker("Screenshot", work)
 
     def scan(self, task, stream):
-        self.solve_after = False
+        self.after_scan = None
         scout_only = task == "Scouting"
         self.invalidate()
         self.ruler = None
@@ -1416,7 +1484,6 @@ class Planner:
             self.view = self.highlight = None
         else:
             self.scout_start_frame = self.survey.frames
-            self.show_tab("Markers")
         def work():
             survey = copy(self.survey)
             survey.markers = [copy(m) for m in survey.markers]
@@ -1436,6 +1503,8 @@ class Planner:
                 survey.scan_terrain()
             return survey
         self.worker(task, work)
+        if scout_only:
+            self.show_tab("Markers")
 
     def count_set(self, *_):
         # A manual entry, saved count or first successful read applies to this map.
@@ -1541,10 +1610,12 @@ class Planner:
             if not self.busy and (self.manual_check or ready):
                 self.tell(self.updates.message(), AQUA if ready else MUTED)
             self.manual_check = False
-        if self.busy in ("Recording", "Scouting") and not self.stop.is_set():
+        if self.f9_down or self.busy in ("Recording", "Scouting"):
             from .capture import foreground, held
-            if held(0x78) and foreground():
-                self.calculate()
+            if not held(0x78):
+                self.f9_down = False
+            elif not self.f9_down and not self.stop.is_set() and foreground():
+                self.on_f9()
         while not self.events.empty():
             kind, data = self.events.get()
             if self.busy == "Scouting" and kind in ("Frame", "Scouting"):
@@ -1567,9 +1638,11 @@ class Planner:
                     continue
                 self.view = None
                 self.refresh()
+                hint = self.recording_hint() if self.busy == "Recording" else "Stop import keeps the views read so far."
                 self.tell(f"{data.frames} views   /   {data.skipped} without alignment   /   "
-                          f"{data.panels} lists read   /   F9 to calculate, Esc to finish without calculating.", GOLD)
+                          f"{data.panels} lists read   /   {hint}", GOLD)
                 continue
+            after_scan, self.after_scan = self.after_scan, None
             self.set_busy()
             if kind == "Error":
                 self.tell(data, GOLD)
@@ -1605,7 +1678,7 @@ class Planner:
                     self.tell("Check START and your charge count. Use Draw walls to block shortcuts before calculating.", AQUA)
             elif kind in SCANS:
                 self.survey = data
-                if kind != "Scouting":
+                if kind == "Importing":
                     self.view = None
                 self.refresh()
                 if kind == "Scouting":
@@ -1616,8 +1689,8 @@ class Planner:
                     counter = f"HUD shows {data.charges} charges." if data.charges else "Check charge count."
                     self.tell(data.error or f"{data.frames} views   /   {data.skipped} without alignment   /   "
                               f"{data.panels} lists read. {counter} Verify the start, reach and radius.")
-                if self.solve_after:
-                    self.calculate()
+                if after_scan:
+                    after_scan()
             elif kind == "Calculating":
                 candidate, quotes = data
                 self.reprice(quotes)
@@ -1675,9 +1748,7 @@ class Planner:
             self.tell("Finish drawing the wall before calculating.", GOLD)
             return
         if self.busy in SCANS:
-            self.solve_after = True
-            self.stop.set()
-            self.tell("Finishing the current view before calculating.", GOLD)
+            self.finish_scan(self.calculate)
             return
         if self.busy:
             return
@@ -1695,17 +1766,8 @@ class Planner:
             self.choose_detonator("calculate")
         else:
             if settings.mode in PROPAGATION_MODES:
-                count, missing = scout_status(s.markers)
-                if not count:
+                if not scout_status(s.markers)[0]:
                     self.tell("No available remnants. Add or scout remnants, or choose Chest only.", GOLD)
-                    return
-                if len(missing) == count and not messagebox.askyesno(
-                        "Scout remnants first",
-                        "No gold borders have been checked. The planner can estimate rewards, but it "
-                        "cannot predict rune transfers from map icons alone.\n\n"
-                        "Calculate a partial route anyway? Choose No to scout the highlighted remnant.",
-                        default="no", parent=self.root):
-                    self.find_unread()
                     return
             refresh = (settings.mode in PROPAGATION_MODES and self.defaults.auto_prices
                        and any(m.reward_options and not m.avoid and m.value_ex is None for m in s.markers))
@@ -1878,9 +1940,9 @@ class Planner:
             "Drag a number to move a charge. Choose Place charges to add steps. Ctrl+Z undoes an edit.\n\n"
             "Keep the centered Tab map at a fixed zoom. Include three shared icons between screenshots. "
             "If START is missing or misplaced, choose Set detonator and click the correct spot.\n\n"
-            "Record new map starts a fresh survey. With PoE 2 in front, tap F7 for each snapshot. "
-            "Automatic capture is for authorized testing. Stand near each stone and "
-            "show its recipe list for a second. Press F9 to stop and calculate.\n\n"
+            "Choose Record new map and press F7 for each Tab map view. In Mid or Max, F9 locks the map "
+            "and starts scouting. Press F9 again to calculate. Chest only calculates on the first F9. "
+            "Stop recording keeps the map for editing. Automatic capture is for authorized testing.\n\n"
             "Reach is the maximum distance between centers. Radius is the distance from a center "
             "to its edge. Both use map pixels scaled to a 1440 pixel display height. The defaults "
             "are estimates. Use Measure on known landmarks, then adjust the fields.\n\n"

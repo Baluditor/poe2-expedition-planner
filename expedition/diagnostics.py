@@ -30,6 +30,13 @@ def self_test(root):
     assert app.mode.get() == app.defaults.mode
     assert tuple(app.choice["values"]) == (CHESTS, MID, HIGH)
     assert app.ground.cget("text") == "Terrain"
+    app.mode.set(MID)
+    app.set_busy("Recording")
+    assert app.record.cget("text") == "Stop recording" and "Start scouting" in app.solve.cget("text")
+    app.record.invoke()
+    assert app.stop.is_set() and app.after_scan is None
+    app.set_busy()
+    app.mode.set(app.defaults.mode)
     ground = Terrain(np.ones((100, 160), np.uint8), (0, 0))
     ground.paint((75, 0), (75, 75), 8, False)
     target = Marker((140, 50), "Gold")

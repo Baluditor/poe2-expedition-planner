@@ -79,9 +79,9 @@ When you open an older map or saved preference, chest and Low strategies open as
 
 ## Scout for Mid and Max
 
-1. Finish recording your map. To stop without calculating, press **Esc** in the planner. Choose Mid or Max, pan and zoom to the view you want, then click **Scout remnants**. Your screenshot, zoom, marker positions and remnant numbers stay fixed as you move in game.
+1. Choose Mid or Max. While recording, press **F9** or click **Start scouting**. The planner finishes the current view and locks the map. To review or edit the map first, click **Stop recording**. For a stopped, pasted or imported map, click **Scout remnants** when ready. Your screenshot, zoom, marker positions and remnant numbers stay fixed as you move in game.
 2. Stand by a remnant with the Tab map open. Keep the orange player X visible, especially if you pan the map. Move the cursor off the rune bar and press **F7**. Open the English reward list and press **F7** again. If the bar and list are both visible, one press can read both.
-3. Check the **Markers** tab. A gold question mark means the border still needs checking. A green check means the marker is accounted for. The symbols work with **Labels** off. Press **F9** to calculate or **Esc** in the planner to finish scouting. **Find next** highlights an unchecked remnant without moving the map. Use **Fit map** to see a marker outside your current view.
+3. Check the **Markers** tab. A gold question mark means the border still needs checking. A green check means the marker is accounted for. The symbols work with **Labels** off. **Find next** highlights an unchecked remnant without moving the map. Press **F9** to calculate, or click **Stop scouting** to keep your readings and edit the map. **Estimate route** gives a partial route if you haven't checked any gold slots.
 4. Double-click a remnant to correct up to two gold slots, counting from the left. You can also enter a priority rune by name, set **Rune count** or select **Confirmed no gold borders**. **Use scan** restores the detected slots. Right-click and choose **Add runic monster** for a separate flag. Count each pack once.
 
 The status line shows the scan number, the matched remnant and the slots or rewards read. Empty gold slots may need the reward list before the checked count changes. If the player X is hidden, the planner assumes the map is centered. Recenter the Tab map and try again if a scan misses.
@@ -134,7 +134,7 @@ The planner compares a limited set of promising routes within your charge budget
 
 ## Capture and privacy
 
-**Record new map** starts a fresh survey. With the game in front, tap **F7** per view and **F9** to calculate. Auto capture is off by default and intended for authorized testing. The app reads screen pixels and sends no game inputs.
+**Record new map** starts a fresh survey. With the game in front, tap **F7** per view. In Chest only, **F9** calculates the route. In Mid and Max, **F9** starts scouting and the next **F9** calculates. **Esc** in the planner stops recording or scouting and keeps your progress. Auto capture is off by default and intended for authorized testing. The app reads screen pixels and sends no game inputs.
 
 Screenshots and OCR stay on your computer. Update checks fetch public files from GitHub without uploading maps, settings or results. **Save map with screenshot** includes those pixels in the saved file. **Save map data only** omits them. Both save the route settings and marker values.
 

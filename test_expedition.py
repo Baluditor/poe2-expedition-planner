@@ -1262,7 +1262,7 @@ class RewardPickerTests(unittest.TestCase):
         app.view = View(1, 0, 0)
         app.refresh()
         app.set_busy("Scouting")
-        app.scout_start_frame, app.solve_after = 0, False
+        app.scout_start_frame = 0
         menus = []
         event = SimpleNamespace(x=180, y=180, x_root=0, y_root=0)
         with patch.object(tk.Menu, "tk_popup", lambda menu, *pos: menus.append(menu)), \
@@ -1333,6 +1333,128 @@ class RewardPickerTests(unittest.TestCase):
         self.assertEqual(markers[1].offers, offers)
         app.select_manually(1).auto.invoke()
         self.assertIn("R2  2nd · Chaos Orb", second())
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows desktop")
+class RecordingFlowTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        from expedition.app import Planner
+
+        root = tk.Tk()
+        root.withdraw()
+        self.addCleanup(root.destroy)
+        self.enterContext(patch.object(Preferences, "load", return_value=Preferences()))
+        self.enterContext(patch("expedition.app.market_prices", return_value=({}, ())))
+        self.enterContext(patch("expedition.capture.foreground", return_value=True))
+        self.held = self.enterContext(patch("expedition.capture.held", return_value=False))
+        self.prompt = self.enterContext(patch("expedition.app.messagebox.askyesno"))
+        self.app = Planner(root)
+        self.enterContext(patch.object(self.app, "worker", side_effect=self.defer))
+        self.survey = Survey([Marker((10, 0)), Marker((20, 0), "Chest")], (0, 0), frames=1)
+
+    def defer(self, task, work):
+        self.app.stop = threading.Event()
+        self.app.set_busy(task)
+        self.work = work
+
+    def send(self, kind, value):
+        self.app.events.put((kind, value))
+        self.app.poll()
+
+    def record(self, mode):
+        self.app.mode.set(mode)
+        self.app.record.invoke()
+        self.assertEqual(self.app.record["text"], "Stop recording")
+        self.send("Frame", self.survey)
+
+    def test_scout_button_finishes_recording_then_locks_the_final_map(self):
+        app = self.app
+        self.record(MID)
+        camera = app.view = View(1.7, -30, -40)
+        app.scout_button.invoke()
+        self.assertTrue(app.stop.is_set())
+        self.assertEqual(app.busy, "Recording")
+        self.assertEqual(app.solve["state"], "disabled")
+        self.survey.frames = 2
+        self.survey.markers.append(Marker((42, 0)))
+        self.send("Recording", self.survey)
+        self.assertEqual((app.busy, app.scout_start_frame, app.view), ("Scouting", 2, camera))
+        self.assertEqual(app.record["text"], "Stop scouting")
+        self.assertFalse(app.stop.is_set())
+        app.find_button.invoke()
+        self.assertEqual(app.highlight, 0)
+        app.find_button.invoke()
+        self.assertEqual(app.highlight, 2)
+        self.assertEqual(app.view, camera)
+        app.record.invoke()
+        self.send("Scouting", self.survey)
+        self.assertFalse(app.busy)
+        self.assertIsNone(app.route)
+        self.prompt.assert_not_called()
+
+    def test_one_f9_starts_scouting_and_the_next_calculates(self):
+        app = self.app
+        self.record(HIGH)
+        self.assertIn("Start scouting", app.solve["text"])
+        self.held.return_value = True
+        self.send("Recording", self.survey)
+        app.poll()
+        app.on_f9()
+        self.assertEqual(app.busy, "Scouting")
+        self.assertFalse(app.stop.is_set())
+        self.held.return_value = False
+        app.poll()
+        self.held.return_value = True
+        app.poll()
+        self.assertTrue(app.stop.is_set())
+        self.survey.markers[0].frames = ("Bond",)
+        self.send("Scouting", self.survey)
+        self.assertEqual(app.busy, "Calculating")
+        self.send("Calculating", self.work())
+        self.assertTrue(app.route.steps)
+        self.prompt.assert_not_called()
+
+    def test_stop_for_review_then_choose_an_estimate_without_a_popup(self):
+        app = self.app
+        self.record(CHESTS)
+        self.assertEqual(str(app.choice["state"]), "readonly")
+        app.mode.set(MID)
+        app.mode_changed(None)
+        self.assertIn("Start scouting", app.solve["text"])
+        app.record.invoke()
+        self.send("Recording", self.survey)
+        self.assertFalse(app.busy)
+        self.assertIs(app.survey, self.survey)
+        self.assertEqual(app.solve["text"], "Estimate route")
+        app.solve.invoke()
+        self.send("Calculating", self.work())
+        self.assertIn("Partial route", app.status["text"])
+        self.prompt.assert_not_called()
+
+    def test_chest_only_still_calculates_immediately(self):
+        app = self.app
+        self.record(CHESTS)
+        self.assertEqual(app.solve["text"], "Stop and calculate")
+        app.solve.invoke()
+        self.send("Recording", self.survey)
+        self.assertEqual(app.busy, "Calculating")
+        self.send("Calculating", self.work())
+        self.assertTrue(app.route.chest_only)
+
+    def test_no_remnants_or_cancelled_switch_does_not_start_a_worker(self):
+        app = self.app
+        self.record(MID)
+        app.solve.invoke()
+        app.cancel()
+        self.send("Recording", self.survey)
+        self.assertFalse(app.busy)
+        self.record(HIGH)
+        app.solve.invoke()
+        self.send("Recording", Survey())
+        self.assertFalse(app.busy)
+        self.assertIn("No remnants found", app.status["text"])
+        self.prompt.assert_not_called()
 
 
 class ScoutingTests(unittest.TestCase):

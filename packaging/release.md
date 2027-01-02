@@ -2,6 +2,14 @@
 
 Coming from 1.2 through 1.8? Choose **Map menu → Check for updates**. Save your map, then close and reopen the planner when the download finishes.
 
+## Go straight from recording to scouting in 1.9.4
+
+In Mid or Max, press **F9** or click **Start scouting** while recording. The planner finishes the last view and locks the map. Press **F7** at each remnant, then **F9** again to calculate. In Chest only, the first **F9** still calculates the route.
+
+Use **Stop recording** to review the map or **Stop scouting** to edit it. Both keep your progress. **Find next** now works while scouting.
+
+The warning popup is gone. If you choose **Estimate route** before checking any gold slots, the planner shows a partial route.
+
 ## Unique rewards in 1.9.3
 
 The planner now reads all 24 unique reward names, including **Unique Ring**, **Unique Belt** and **Unique Amulet**, even when the game omits the quantity. You can also search for them in **Select manually**.
