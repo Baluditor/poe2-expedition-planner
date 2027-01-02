@@ -81,6 +81,17 @@ def self_test(root):
     ImageDraw.Draw(line).text((12, 4), "1x Chilling Flux", font=ImageFont.truetype("segoeui.ttf", 28), fill=15)
     offer, = ocr_rows([np.full_like(line, 255), np.asarray(line)])
     assert offer.name == "Chilling Flux" and offer.row == 2
+    names = ("Unique Ring", "Unique Belt", "Unique Amulet")
+    rows = []
+    for name in names:
+        line = Image.new("L", (477, 44), 205)
+        draw = ImageDraw.Draw(line)
+        draw.rectangle((0, 3, 40, 40), fill=15)
+        draw.text((470, 22), name, font=ImageFont.truetype("segoeui.ttf", 28), fill=15, anchor="rm")
+        rows.append(np.asarray(line))
+    offers = ocr_rows(rows)
+    assert [(o.row, o.name) for o in offers] == list(enumerate(names, 1))
+    assert offers[1].runes[1] == "Bond"
     box = Image.new("RGB", (50, 34))
     ImageDraw.Draw(box).text((25, 16), "19", font=ImageFont.truetype("segoeuib.ttf", 18),
                              fill="white", anchor="mm")

@@ -19,7 +19,7 @@ from expedition.planner import (CHESTS, HIGH, MID, MODES, Marker, Profit, Settin
 from expedition.preferences import Preferences
 from expedition.render import (View, currency_text, export_screenshot, fit, map_image, names, rune_note,
                                reward_row, reward_text, step_text, step_value, strategy_text)
-from expedition.rewards import ROOT, Reward, exchange_prices, market_prices, read_reward
+from expedition.rewards import RECIPES, ROOT, Reward, exchange_prices, market_prices, read_reward
 from expedition.scout import Survey, analyze_frame, nearest, translation
 from expedition.terrain import Terrain, wall_at, wall_stroke
 from expedition.vision import (FEATURES, Bar, Icon, _glyph, charge_count, minimap_icons, ocr_rows, parchment,
@@ -708,6 +708,21 @@ class RewardTests(unittest.TestCase):
         self.assertIsNone(read_reward("Uncut Spirit Gem (Level 20)"))
         self.assertIsNone(read_reward("Uncut Spirit Gem fragment"))
 
+    def test_unique_items_without_quantities_need_a_complete_name(self):
+        uniques = [r for r in RECIPES if "Unique" in r.name]
+        self.assertEqual(len({r.name for r in uniques}), 24)
+        for r in uniques:
+            with self.subTest(name=r.name):
+                self.assertEqual(read_reward(r.name), r)
+                self.assertEqual(read_reward(r.label), r)
+        self.assertEqual(read_reward("  Unigue   Belt "), read_reward("Unique Belt"))
+        for text in ("Unique", "2x Unique Belt", "Unique Ring fragment", "Unique Box", "Divine Orb"):
+            self.assertIsNone(read_reward(text))
+        boots, gloves = read_reward("Unique Boots"), read_reward("Unique Gloves")
+        self.assertNotEqual(boots, gloves)
+        self.assertEqual(boots.runes, gloves.runes)
+        self.assertFalse(Bar(0, 0, boots.runes).selected)
+
     def test_stack_or_carry_but_only_one_offer(self):
         offers = (Reward("A", 3, ("Moon", "Sky")), Reward("B", 1, ("Power", "Fire")))
         m = Marker((1, 1), offers=offers, crown=0)
@@ -1321,6 +1336,56 @@ class RewardPickerTests(unittest.TestCase):
 
 
 class ScoutingTests(unittest.TestCase):
+    def test_unique_jewellery_panel_passes_bond_from_the_second_row(self):
+        bar = Bar(1403, 450, ("", "", "", "Wisdom"), 1, 2)
+        frame = np.zeros((1439, 2557, 3), np.uint8)
+        icons = [Icon("Remnant", 1287, 700, .9), Icon("Remnant", 1676, 653, .9),
+                 Icon("Chest", 1430, 660, .9)]
+        survey = Survey()
+        survey.merge(icons, (-1278, -700))
+        rows = [np.full((44, 433), 200, np.uint8)]*3
+        text = "".join(f"5\t1\t1\t1\t1\t1\t{x}\t{y}\t80\t40\t96\t{word}\n"
+                       for y, item in zip((42, 170, 298), ("Ring", "Belt", "Amulet"))
+                       for x, word in ((600, "Unique"), (800, item)))
+        with patch("expedition.scout.analyze_frame", return_value=(frame, icons, rows, False)), \
+                patch("expedition.scout.rune_bars", return_value=[bar]), \
+                patch("expedition.vision.tesseract", return_value="engine"), \
+                patch("expedition.vision._read_text", return_value=text.encode()):
+            survey.process(frame, scout_only=True)
+        first = survey.markers[0]
+        self.assertIn("3/3 rewards read", survey.scout_note)
+        self.assertFalse(first.needs_scout)
+        self.assertEqual(first.marked, ("2", "3"))
+        self.assertEqual([(o.row, o.name, o.runes) for o in first.offers], [
+            (1, "Unique Ring", ("Celestial", "Sky", "Cold", "Wisdom")),
+            (2, "Unique Belt", ("Celestial", "Bond", "Ward", "Wisdom")),
+            (3, "Unique Amulet", ("Celestial", "Cold", "Fire", "Wisdom")),
+        ])
+        for mode in (MID, HIGH):
+            route = plan((0, 0), [first, Marker((18, 0))], Settings(2, 10, 1, mode), {})
+            choice = route.choices[0]
+            self.assertEqual(reward_text(first, choice.offer), "2nd · Unique Belt")
+            self.assertIsNone(choice.price)
+            self.assertEqual(choice.carry, "Bond")
+            self.assertEqual(route.choices[1].inherited, ("Bond",))
+
+    def test_rescan_of_generic_unique_requires_the_same_runes(self):
+        belt = read_reward("Unique Belt")
+        old = Reward("Unique", runes=belt.runes)
+        marker = Marker((1280, 700), offers=(old,), source="Runes")
+        survey = Survey([marker], start=(1150, 725))
+        frame = np.zeros((1440, 2560, 3), np.uint8)
+        rows = [np.full((44, 350), 200, np.uint8)]
+        with patch("expedition.scout.analyze_frame", return_value=(frame, survey.landmarks(), rows, False)), \
+                patch("expedition.scout.rune_bars", return_value=[]), \
+                patch("expedition.scout.ocr_rows", side_effect=[(read_reward("Unique Ring"),), (belt,)]):
+            survey.process(frame, scout_only=True)
+            self.assertEqual(marker.offers, (old,))
+            rows[0][:, 220:260] = 0
+            survey.process(frame, scout_only=True)
+        self.assertEqual(marker.offers, (belt,))
+        self.assertEqual(marker.source, "OCR")
+
     def test_panned_map_uses_player_for_rune_bar_and_rewards(self):
         frame = np.zeros((1437, 2528, 3), np.uint8)
         draw_player(frame, 1066, 866)

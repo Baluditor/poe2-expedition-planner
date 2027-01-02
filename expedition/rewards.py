@@ -44,6 +44,13 @@ RECIPES = tuple(
     for name, count, *runes in ACTIVE["payload"]["recipes"]
 )
 NAMES = {key(r.name): r.name for r in RECIPES}
+# These rows can omit the quantity. Never assume one item for a stack with a missing count.
+UNCOUNTED = {
+    r.name.casefold(): r for r in RECIPES
+    if r.count == 1 and (r.name.startswith("Unique ") or r.name in {
+        "Rare Unique Item", "Very Rare Unique Item", "Uncut Spirit Gem", "Uncut Support Gem", "Uncut Skill Gem",
+    })
+}
 
 
 @lru_cache(maxsize=512)
@@ -59,11 +66,8 @@ def possibilities(slots):
 def read_reward(text):
     match = re.search(r"(?<!\w)([1-9]\d?|[Iil|])\s*[xX×]\s*(.+)", text)
     if not match:
-        # A gem with no level can appear on the panel without a quantity.
-        name = text.strip()
-        if name in ("Uncut Spirit Gem", "Uncut Support Gem", "Uncut Skill Gem"):
-            return next((r for r in RECIPES if r.name == name and r.count == 1), None)
-        return None
+        name = " ".join(text.split()).casefold().replace("unigue ", "unique ")
+        return UNCOUNTED.get(name)
     amount, raw = match.groups()
     count = int(amount) if amount.isdecimal() else 1
     slug = key(raw)
@@ -81,7 +85,7 @@ def read_reward(text):
             len(candidates) == 1 or candidates[-1][0] - candidates[-2][0] > 0.04
         ):
             name = NAMES[candidates[-1][1]]
-    if not name:
+    if not name or (count != 1 and "Unique" in name):
         return None
     matched = [r for r in RECIPES if r.name == name and r.count == count]
     return matched[0] if len(matched) == 1 else Reward(name, count)

@@ -91,6 +91,15 @@ def nearest(markers, point, limit=32):
     return distances[0][1]
 
 
+def _matches_rune_scan(previous, offers):
+    if set(previous).intersection(offers):
+        return True
+    # Older maps saved the rune sequence but used generic names for uniques.
+    return any(old.name in ("Unique", "Rare Unique", "Very Rare Unique") and old.runes
+               and old.runes == new.runes and old.count == new.count
+               for old in previous for new in offers)
+
+
 def analyze_frame(frame):
     """Keep native map crops at their original scale. Normalize full game views."""
     h, w = frame.shape[:2]
@@ -364,7 +373,7 @@ class Survey:
             if target is not None:
                 m = self.markers[target]
                 if m.offers and (m.source == "Manual" or
-                                 (m.source == "Runes" and not set(offers).intersection(m.offers))):
+                                 (m.source == "Runes" and not _matches_rune_scan(m.offers, offers))):
                     target = None
             if target is None:
                 if offers not in self.unmatched:

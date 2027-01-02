@@ -2,6 +2,12 @@
 
 Coming from 1.2 through 1.8? Choose **Map menu → Check for updates**. Save your map, then close and reopen the planner when the download finishes.
 
+## Unique rewards in 1.9.3
+
+The planner now reads all 24 unique reward names, including **Unique Ring**, **Unique Belt** and **Unique Amulet**, even when the game omits the quantity. You can also search for them in **Select manually**.
+
+Open the reward list and press **F7** again on a missed remnant. The planner keeps the game row numbers and uses the gold slots for propagation. For example, a **Unique Belt** can pass Bond to later packs when slot 2 has a gold border.
+
 ## Reward rows and manual picks in 1.9.2
 
 The planner now shows the game row and item name first. **1st · Transcendent Alloy** means the first entry in Runeshape Combinations. Count from the top, even when a recipe wraps onto two lines. Older scans show a question mark after estimated row numbers. Press **F7** on the full list to confirm them.

@@ -406,6 +406,11 @@ def ocr_rows(rows):
     sheet = np.full((len(rows)*stride, 700), 255, np.uint8)
     for i, line in enumerate(rows):
         ink = np.where(line < np.median(line)*.62, 0, 255).astype(np.uint8)
+        # A blurred socket rim can leave one glyph before the right-aligned name.
+        columns = np.flatnonzero((ink == 0).any(axis=0))
+        gaps = np.flatnonzero(np.diff(columns) > 48)
+        if gaps.size and columns[gaps[-1]] < 76 and columns[-1] - columns[gaps[-1]+1] >= 60:
+            ink[:, :columns[gaps[-1]]+1] = 255
         top = i*stride+10
         sheet[top:top+len(ink), 14:14+ink.shape[1]] = ink
     bitmap = cv.imencode(".png", cv.resize(sheet, None, fx=scale, fy=scale, interpolation=cv.INTER_CUBIC))[1]
